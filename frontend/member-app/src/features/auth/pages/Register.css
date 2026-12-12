@@ -1,0 +1,30 @@
+.register {
+  margin: 0 auto;
+  padding: 24px;
+  width: 400px;
+  max-width: 100%;
+  box-sizing: border-box;
+  background-image: linear-gradient(to top, #dfe9f3 0%, white 100%);
+  border: 1px solid grey;
+  border-radius: 10px;
+}
+
+.register form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+}
+
+.register input {
+  padding: 8px 10px;
+  border-radius: 5px;
+  border: 1px solid #ccc;
+}
+
+.register button {
+  padding: 8px 12px;
+  background-color: azure;
+  border-radius: 5px;
+  cursor: pointer;
+}
