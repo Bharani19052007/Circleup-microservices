@@ -20,5 +20,18 @@ const loginUser = async (email,password)=>{
     }
     return data;
 }
-
-export {registerUser,loginUser};
+const getUserProfile=async (userId)=>{
+    const {data,error} =await supabase.from('profiles').select('id,email,role,created_at').eq('id',userId).single();
+    if(error){
+        throw error;
+    }
+    return data;
+}
+const updateProfile = async (userId,profileData)=>{
+    const {data,error} = await supabase.from("profiles").update(profileData).eq("id",userId).select().single();
+    if(error){
+        throw error;
+    }
+    return data;
+}
+export {registerUser,loginUser,getUserProfile,updateProfile};

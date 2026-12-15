@@ -1,5 +1,5 @@
 import { Router } from "express";
-import {register,login} from "../controllers/auth.controller.js";
+import {register,login,getUserProfileController,updateProfileController} from "../controllers/auth.controller.js";
 import authenticateUser from "../middleware/auth.middleware.js";
 const router=Router();
 router.get("/test",(req,res)=>{
@@ -9,10 +9,6 @@ router.get("/test",(req,res)=>{
 });
 router.post("/register", register);
 router.post("/login", login);
-router.get("/me",authenticateUser,(req,res)=>{
-    res.status(200).json({
-        success:true,
-        user:req.user
-    });
-});
+router.get("/me",authenticateUser,getUserProfileController);
+router.patch("/me",authenticateUser,updateProfileController);
 export default router;
