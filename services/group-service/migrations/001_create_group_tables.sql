@@ -1,17 +1,12 @@
-
 BEGIN;
 
--- ==========================================
--- CircleUp Group Microservice
--- Migration: 001_create_group_tables.sql
--- ==========================================
-
+CREATE SCHEMA IF NOT EXISTS group_service;
 
 -- ==========================================
 -- 1. GROUPS TABLE
 -- ==========================================
 
-CREATE TABLE IF NOT EXISTS public.groups (
+CREATE TABLE group_service.groups (
 
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 
@@ -27,7 +22,6 @@ CREATE TABLE IF NOT EXISTS public.groups (
 
     CONSTRAINT groups_name_check
         CHECK (CHAR_LENGTH(TRIM(name)) >= 1)
-
 );
 
 
@@ -35,7 +29,7 @@ CREATE TABLE IF NOT EXISTS public.groups (
 -- 2. GROUP MEMBERS TABLE
 -- ==========================================
 
-CREATE TABLE IF NOT EXISTS public.group_members (
+CREATE TABLE group_service.group_members (
 
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 
@@ -49,15 +43,14 @@ CREATE TABLE IF NOT EXISTS public.group_members (
 
     CONSTRAINT group_members_group_id_fkey
         FOREIGN KEY (group_id)
-        REFERENCES public.groups(id)
+        REFERENCES group_service.groups(id)
         ON DELETE CASCADE,
 
-    CONSTRAINT group_members_group_id_user_id_key
-        UNIQUE (group_id, user_id),
-
     CONSTRAINT group_members_role_check
-        CHECK (role IN ('OWNER', 'MEMBER'))
+        CHECK (role IN ('OWNER', 'MEMBER')),
 
+    CONSTRAINT group_members_group_id_user_id_key
+        UNIQUE (group_id, user_id)
 );
 
 
@@ -65,7 +58,7 @@ CREATE TABLE IF NOT EXISTS public.group_members (
 -- 3. GROUP INVITATIONS TABLE
 -- ==========================================
 
-CREATE TABLE IF NOT EXISTS public.group_invitations (
+CREATE TABLE group_service.group_invitations (
 
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
 
@@ -77,7 +70,7 @@ CREATE TABLE IF NOT EXISTS public.group_invitations (
 
     recipient TEXT,
 
-    token_hash TEXT,
+    token_hash TEXT UNIQUE,
 
     status VARCHAR(20) NOT NULL DEFAULT 'PENDING',
 
@@ -90,18 +83,11 @@ CREATE TABLE IF NOT EXISTS public.group_invitations (
 
     CONSTRAINT group_invitations_group_id_fkey
         FOREIGN KEY (group_id)
-        REFERENCES public.groups(id)
+        REFERENCES group_service.groups(id)
         ON DELETE CASCADE,
 
-    CONSTRAINT group_invitations_token_hash_key
-        UNIQUE (token_hash),
-
     CONSTRAINT group_invitations_invite_type_check
-        CHECK (invite_type IN (
-            'EMAIL',
-            'PHONE',
-            'LINK'
-        )),
+        CHECK (invite_type IN ('EMAIL', 'PHONE', 'LINK')),
 
     CONSTRAINT group_invitations_status_check
         CHECK (status IN (
@@ -129,59 +115,44 @@ CREATE TABLE IF NOT EXISTS public.group_invitations (
 
     CONSTRAINT group_invitations_check1
         CHECK (expires_at > created_at)
-
 );
 
 
 -- ==========================================
--- 4. GROUP INDEXES
+-- 4. INDEXES
 -- ==========================================
 
-CREATE INDEX IF NOT EXISTS idx_groups_owner_id
-ON public.groups (owner_id);
+CREATE INDEX idx_groups_owner_id
+ON group_service.groups(owner_id);
 
+CREATE INDEX idx_group_members_user_id
+ON group_service.group_members(user_id);
 
--- ==========================================
--- 5. GROUP MEMBER INDEXES
--- ==========================================
-
-CREATE INDEX IF NOT EXISTS idx_group_members_user_id
-ON public.group_members (user_id);
-
-
-CREATE UNIQUE INDEX IF NOT EXISTS idx_one_owner_per_group
-ON public.group_members (group_id)
+CREATE UNIQUE INDEX idx_one_owner_per_group
+ON group_service.group_members(group_id)
 WHERE role = 'OWNER';
 
+CREATE INDEX idx_group_invitations_group_id
+ON group_service.group_invitations(group_id);
 
--- ==========================================
--- 6. INVITATION INDEXES
--- ==========================================
+CREATE INDEX idx_group_invitations_recipient
+ON group_service.group_invitations(recipient);
 
-CREATE INDEX IF NOT EXISTS idx_group_invitations_group_id
-ON public.group_invitations (group_id);
-
-
-CREATE INDEX IF NOT EXISTS idx_group_invitations_recipient
-ON public.group_invitations (recipient);
-
-
-CREATE INDEX IF NOT EXISTS idx_group_invitations_status_expires
-ON public.group_invitations (status, expires_at);
+CREATE INDEX idx_group_invitations_status_expires
+ON group_service.group_invitations(status, expires_at);
 
 
 -- ==========================================
--- 7. ROW LEVEL SECURITY
+-- 5. ROW LEVEL SECURITY
 -- ==========================================
 
-ALTER TABLE public.groups
+ALTER TABLE group_service.groups
 ENABLE ROW LEVEL SECURITY;
 
-ALTER TABLE public.group_members
+ALTER TABLE group_service.group_members
 ENABLE ROW LEVEL SECURITY;
 
-ALTER TABLE public.group_invitations
+ALTER TABLE group_service.group_invitations
 ENABLE ROW LEVEL SECURITY;
-
 
 COMMIT;

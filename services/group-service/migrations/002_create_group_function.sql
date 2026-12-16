@@ -1,19 +1,24 @@
 
-CREATE OR REPLACE FUNCTION public.create_group(
+BEGIN;
+
+CREATE OR REPLACE FUNCTION group_service.create_group(
     p_name TEXT,
     p_description TEXT,
     p_owner_id UUID
 )
-RETURNS public.groups
+RETURNS group_service.groups
 LANGUAGE plpgsql
 SECURITY INVOKER
 SET search_path = ''
+
 AS $$
+
 DECLARE
-    new_group public.groups;
+    new_group group_service.groups;
+
 BEGIN
 
-    INSERT INTO public.groups (
+    INSERT INTO group_service.groups (
         name,
         description,
         owner_id
@@ -25,7 +30,7 @@ BEGIN
     )
     RETURNING * INTO new_group;
 
-    INSERT INTO public.group_members (
+    INSERT INTO group_service.group_members (
         group_id,
         user_id,
         role
@@ -39,12 +44,15 @@ BEGIN
     RETURN new_group;
 
 END;
+
 $$;
 
 REVOKE ALL ON FUNCTION
-    public.create_group(TEXT, TEXT, UUID)
+group_service.create_group(TEXT, TEXT, UUID)
 FROM PUBLIC, anon, authenticated;
 
 GRANT EXECUTE ON FUNCTION
-    public.create_group(TEXT, TEXT, UUID)
+group_service.create_group(TEXT, TEXT, UUID)
 TO service_role;
+
+COMMIT;

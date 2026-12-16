@@ -1,4 +1,3 @@
-
 import supabase from "../config/supabase.js";
 
 export async function createGroup(name, description, ownerId) {

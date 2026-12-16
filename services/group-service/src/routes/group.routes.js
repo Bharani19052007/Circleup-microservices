@@ -1,16 +1,12 @@
 
 import express from "express";
 
+import { authenticate } from "../middleware/auth.middleware.js";
+
+import { createGroup } from "../controllers/group.controller.js";
+
 const router = express.Router();
 
-router.post("/", (req, res) => {
-
-    res.status(200).json({
-        success: true,
-        message: "Group route is working",
-        data: req.body
-    });
-
-});
+router.post("/", authenticate, createGroup);
 
 export default router;
