@@ -1,5 +1,4 @@
 import supabase from "../config/supabase.js";
-
 const registerUser = async (email,password)=>{
     const {data,error} = await supabase.auth.signUp({
         email:email,
