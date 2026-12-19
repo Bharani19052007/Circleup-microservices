@@ -239,3 +239,103 @@ export async function getGroupMembers(req, res) {
         });
     }
 }
+// Remove a member from a group
+export async function removeGroupMember(req, res) {
+
+    try {
+
+        // 1. Extract group ID and target user ID
+        const { groupId, userId } = req.params;
+
+        // 2. Get authenticated user
+        const user = req.user;
+
+        // 3. Call service layer
+        const result =
+            await groupService.removeGroupMember(
+                groupId,
+                userId,
+                user
+            );
+
+        // 4. Return successful response
+        return res.status(200).json({
+            success: true,
+            message: "Group member removed successfully",
+            data: result
+        });
+
+    } catch (error) {
+
+        // 5. Handle expected HTTP errors
+        const statusCode = [400, 401, 403, 404, 409]
+            .includes(error.statusCode)
+            ? error.statusCode
+            : 500;
+
+        // 6. Log unexpected errors
+        if (statusCode === 500) {
+            console.error(
+                "Remove group member failed",
+                error.code
+            );
+        }
+
+        // 7. Return error response
+        return res.status(statusCode).json({
+            success: false,
+            message: statusCode === 500
+                ? "Internal server error"
+                : error.message
+        });
+    }
+}
+// Allow an authenticated member to leave a group
+export async function leaveGroup(req, res) {
+
+    try {
+
+        // 1. Extract group ID from URL
+        const { groupId } = req.params;
+
+        // 2. Get authenticated user
+        const user = req.user;
+
+        // 3. Call service layer
+        const result = await groupService.leaveGroup(
+            groupId,
+            user
+        );
+
+        // 4. Return successful response
+        return res.status(200).json({
+            success: true,
+            message: "Left group successfully",
+            data: result
+        });
+
+    } catch (error) {
+
+        // 5. Handle expected HTTP errors
+        const statusCode = [400, 401, 404, 409]
+            .includes(error.statusCode)
+            ? error.statusCode
+            : 500;
+
+        // 6. Log unexpected errors
+        if (statusCode === 500) {
+            console.error(
+                "Leave group failed",
+                error.code
+            );
+        }
+
+        // 7. Return error response
+        return res.status(statusCode).json({
+            success: false,
+            message: statusCode === 500
+                ? "Internal server error"
+                : error.message
+        });
+    }
+}

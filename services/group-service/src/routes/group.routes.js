@@ -1,4 +1,3 @@
-
 import express from "express";
 
 import { authenticate }
@@ -10,50 +9,74 @@ import {
     getGroupById,
     updateGroup,
     deleteGroup,
-    getGroupMembers
+    getGroupMembers,
+    removeGroupMember,
+    leaveGroup
 } from "../controllers/group.controller.js";
 
 import {
-    createInvitation
+    createInvitation,
+    getGroupInvitations
 } from "../controllers/invitation.controller.js";
 
 const router = express.Router();
 
-// Create group
+// 1. Create group
 router.post("/", authenticate, createGroup);
 
-// Get my groups
+// 2. Get my groups
 router.get("/", authenticate, getMyGroups);
 
-// Get group members
+// 3. Get group members
 router.get(
     "/:groupId/members",
     authenticate,
     getGroupMembers
 );
 
-// Create group invitation
+// 4. Remove group member (Owner only)
+router.delete(
+    "/:groupId/members/:userId",
+    authenticate,
+    removeGroupMember
+);
+
+// 5. Leave group
+router.delete(
+    "/:groupId/leave",
+    authenticate,
+    leaveGroup
+);
+
+// 6. Create group invitation
 router.post(
     "/:groupId/invitations",
     authenticate,
     createInvitation
 );
 
-// Get group details
+// 7. Get group invitations (Owner only)
+router.get(
+    "/:groupId/invitations",
+    authenticate,
+    getGroupInvitations
+);
+
+// 8. Get group details
 router.get(
     "/:groupId",
     authenticate,
     getGroupById
 );
 
-// Update group
+// 9. Update group
 router.patch(
     "/:groupId",
     authenticate,
     updateGroup
 );
 
-// Delete group
+// 10. Delete group
 router.delete(
     "/:groupId",
     authenticate,

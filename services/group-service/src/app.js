@@ -5,6 +5,7 @@ import dotenv from "dotenv";
 
 import healthRoutes from "./routes/health.routes.js";
 import groupRoutes from "./routes/group.routes.js";
+import invitationRoutes from "./routes/invitation.routes.js";
 
 dotenv.config();
 
@@ -26,6 +27,8 @@ app.use(express.json());
 app.use("/health", healthRoutes);
 
 app.use("/api/groups", groupRoutes);
+
+app.use("/api/invitations", invitationRoutes);
 
 // Root endpoint
 app.get("/", (req, res) => {

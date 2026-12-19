@@ -14,13 +14,15 @@ function createError(message, statusCode) {
 // Create group invitation
 export async function createInvitation(
     groupId,
-    userId,
+    user,
     inviteType,
     recipient
 ) {
 
     // 1. Check authentication
-    if (!userId) {
+const userId = user?.id;
+
+if (!userId) {
         throw createError(
             "Authentication required", 401
         );
@@ -106,6 +108,19 @@ export async function createInvitation(
     }
 
     // 8. Generate secure link token
+// Prevent self-invitation
+if (
+    (inviteType === "EMAIL" &&
+        normalizedRecipient === user.verifiedEmail) ||
+
+    (inviteType === "PHONE" &&
+        normalizedRecipient === user.verifiedPhone)
+) {
+    throw createError(
+        "You cannot invite yourself",
+        400
+    );
+}
     if (inviteType === "LINK") {
 
         if (recipient !== undefined && recipient !== null) {
@@ -136,10 +151,34 @@ export async function createInvitation(
     };
 
     // 10. Store invitation
-    const invitation =
+    // 10. Store invitation and prevent duplicates
+let invitation;
+
+try {
+
+    invitation =
         await invitationRepository.createInvitation(
             invitationData
         );
+
+} catch (error) {
+
+    // Check duplicate pending invitation
+    if (
+        error.code === "23505" &&
+        error.message?.includes(
+            '"uq_pending_group_recipient"'
+        )
+    ) {
+        throw createError(
+            "A pending invitation already exists for this recipient",
+            409
+        );
+    }
+
+    // Forward unexpected database errors
+    throw error;
+}
 
     // 11. Return link for LINK invitations
     if (inviteType === "LINK") {
@@ -156,4 +195,462 @@ export async function createInvitation(
     }
 
     return invitation;
+}
+
+export async function getMyInvitations(user) {
+
+    // 1. Validate authenticated user
+    if (!user?.id) {
+        throw createError(
+            "Authentication required",
+            401
+        );
+    }
+
+    // 2. Extract verified contact information
+    const verifiedEmail =
+        user.verifiedEmail || null;
+
+    const verifiedPhone =
+        user.verifiedPhone || null;
+
+    // 3. Check whether verified contacts exist
+    if (!verifiedEmail && !verifiedPhone) {
+        return [];
+    }
+
+    // 4. Retrieve matching invitations
+    const invitations =
+        await invitationRepository.getMyInvitations(
+            verifiedEmail,
+            verifiedPhone
+        );
+
+    // 5. Return invitations to controller
+    return invitations;
+}
+
+export async function acceptInvitation(invitationId, user) {
+
+    // 1. Validate authenticated user
+    if (!user?.id) {
+        throw createError(
+            "Authentication required",
+            401
+        );
+    }
+
+    // 2. Validate invitation UUID
+    const uuidRegex =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    if (
+        typeof invitationId !== "string" ||
+        !uuidRegex.test(invitationId)
+    ) {
+        throw createError(
+            "Invalid invitation ID",
+            400
+        );
+    }
+
+    // 3. Extract authenticated identity
+    const userId = user.id;
+    const verifiedEmail = user.verifiedEmail ?? null;
+    const verifiedPhone = user.verifiedPhone ?? null;
+
+    // 4. Require at least one verified contact
+    if (!verifiedEmail && !verifiedPhone) {
+        throw createError(
+            "A verified email or phone number is required",
+            403
+        );
+    }
+
+    try {
+
+        // 5. Call repository
+        const result =
+            await invitationRepository.acceptInvitation(
+                invitationId,
+                userId,
+                verifiedEmail,
+                verifiedPhone
+            );
+
+        // 6. Return successful result
+        return result;
+
+    } catch (error) {
+
+        // 7. Map known PostgreSQL exceptions
+        if (error.code === "P0001") {
+
+            switch (error.message) {
+
+                case "AUTHENTICATION_REQUIRED":
+                    throw createError(
+                        "Authentication required",
+                        401
+                    );
+
+                case "INVITATION_NOT_FOUND":
+                    throw createError(
+                        "Invitation not found or access denied",
+                        404
+                    );
+
+                case "INVITATION_ALREADY_PROCESSED":
+                    throw createError(
+                        "Invitation has already been processed",
+                        409
+                    );
+
+                case "ALREADY_GROUP_MEMBER":
+                    throw createError(
+                        "You are already a member of this group",
+                        409
+                    );
+
+                case "INVITATION_EXPIRED":
+                    throw createError(
+                        "Invitation has expired",
+                        410
+                    );
+            }
+        }
+
+        // 8. Forward unexpected errors
+        throw error;
+    }
+}
+export async function declineInvitation(invitationId, user) {
+
+    // 1. Validate authenticated user
+    if (!user?.id) {
+        throw createError(
+            "Authentication required",
+            401
+        );
+    }
+
+    // 2. Validate invitation UUID
+    const uuidRegex =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    if (
+        typeof invitationId !== "string" ||
+        !uuidRegex.test(invitationId)
+    ) {
+        throw createError(
+            "Invalid invitation ID",
+            400
+        );
+    }
+
+    // 3. Extract authenticated identity
+    const userId = user.id;
+    const verifiedEmail = user.verifiedEmail ?? null;
+    const verifiedPhone = user.verifiedPhone ?? null;
+
+    // 4. Require verified contact information
+    if (!verifiedEmail && !verifiedPhone) {
+        throw createError(
+            "A verified email or phone number is required",
+            403
+        );
+    }
+
+    try {
+
+        // 5. Call repository
+        const result =
+            await invitationRepository.declineInvitation(
+                invitationId,
+                userId,
+                verifiedEmail,
+                verifiedPhone
+            );
+
+        // 6. Return successful result
+        return result;
+
+    } catch (error) {
+
+        // 7. Map PostgreSQL exceptions
+        if (error.code === "P0001") {
+
+            switch (error.message) {
+
+                case "AUTHENTICATION_REQUIRED":
+                    throw createError(
+                        "Authentication required",
+                        401
+                    );
+
+                case "INVITATION_NOT_FOUND":
+                    throw createError(
+                        "Invitation not found or access denied",
+                        404
+                    );
+
+                case "INVITATION_ALREADY_PROCESSED":
+                    throw createError(
+                        "Invitation has already been processed",
+                        409
+                    );
+
+                case "INVITATION_EXPIRED":
+                    throw createError(
+                        "Invitation has expired",
+                        410
+                    );
+            }
+        }
+
+        // 8. Forward unexpected errors
+        throw error;
+    }
+}
+
+export async function revokeInvitation(
+    invitationId,
+    user
+) {
+
+    // 1. Validate authenticated user
+    if (!user?.id) {
+        throw createError(
+            "Authentication required",
+            401
+        );
+    }
+
+    // 2. Validate invitation UUID
+    const uuidRegex =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    if (
+        typeof invitationId !== "string" ||
+        !uuidRegex.test(invitationId)
+    ) {
+        throw createError(
+            "Invalid invitation ID",
+            400
+        );
+    }
+
+    // 3. Extract authenticated user ID
+    const userId = user.id;
+
+    try {
+
+        // 4. Call repository
+        const result =
+            await invitationRepository.revokeInvitation(
+                invitationId,
+                userId
+            );
+
+        // 5. Return successful result
+        return result;
+
+    } catch (error) {
+
+        // 6. Map PostgreSQL exceptions
+        if (error.code === "P0001") {
+
+            switch (error.message) {
+
+                case "AUTHENTICATION_REQUIRED":
+                    throw createError(
+                        "Authentication required",
+                        401
+                    );
+
+                case "INVITATION_NOT_FOUND":
+                    throw createError(
+                        "Invitation not found or access denied",
+                        404
+                    );
+
+                case "INVITATION_ALREADY_PROCESSED":
+                    throw createError(
+                        "Invitation has already been processed",
+                        409
+                    );
+
+                case "INVITATION_EXPIRED":
+                    throw createError(
+                        "Invitation has expired",
+                        410
+                    );
+            }
+        }
+
+        // 7. Forward unexpected errors
+        throw error;
+    }
+}
+export async function getGroupInvitations(groupId, user) {
+
+    // 1. Validate authenticated user
+    if (!user?.id) {
+        throw createError(
+            "Authentication required",
+            401
+        );
+    }
+
+    // 2. Validate group UUID
+    const uuidRegex =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    if (
+        typeof groupId !== "string" ||
+        !uuidRegex.test(groupId)
+    ) {
+        throw createError(
+            "Invalid group ID",
+            400
+        );
+    }
+
+    // 3. Extract authenticated user ID
+    const userId = user.id;
+
+    // 4. Call repository
+    const invitations =
+        await invitationRepository.getGroupInvitations(
+            groupId,
+            userId
+        );
+
+    // 5. Check group existence and ownership
+    if (invitations === null) {
+        throw createError(
+            "Group not found or access denied",
+            404
+        );
+    }
+
+    // 6. Get current timestamp
+    const currentTime = Date.now();
+
+    // 7. Calculate effective invitation status
+    const updatedInvitations = invitations.map(
+        (invitation) => {
+
+            if (
+                invitation.status === "PENDING" &&
+                new Date(invitation.expires_at).getTime()
+                    <= currentTime
+            ) {
+                return {
+                    ...invitation,
+                    status: "EXPIRED"
+                };
+            }
+
+            return invitation;
+        }
+    );
+
+    // 8. Return invitation records
+    return updatedInvitations;
+}
+export async function joinGroupByLink(token, user) {
+
+    // 1. Validate authenticated user
+    if (!user?.id) {
+        throw createError(
+            "Authentication required",
+            401
+        );
+    }
+
+    // 2. Check whether invitation token is provided
+    if (typeof token !== "string" || !token.trim()) {
+        throw createError(
+            "Invitation token is required",
+            400
+        );
+    }
+
+    // 3. Remove unnecessary spaces
+    const normalizedToken = token.trim();
+
+    // 4. Validate invitation token format
+    const tokenRegex = /^[0-9a-f]{64}$/;
+
+    if (!tokenRegex.test(normalizedToken)) {
+        throw createError(
+            "Invalid invitation token format",
+            400
+        );
+    }
+
+    // 5. Generate SHA-256 hash
+    const tokenHash = crypto
+        .createHash("sha256")
+        .update(normalizedToken)
+        .digest("hex");
+
+    // 6. Extract authenticated user ID
+    const userId = user.id;
+
+    try {
+
+        // 7. Call repository layer
+        const result =
+            await invitationRepository.joinGroupByLink(
+                tokenHash,
+                userId
+            );
+
+        // 8. Return successful result
+        return result;
+
+    } catch (error) {
+
+        // 9. Handle PostgreSQL exceptions
+        if (error.code === "P0001") {
+
+            switch (error.message) {
+
+                case "AUTHENTICATION_REQUIRED":
+                    throw createError(
+                        "Authentication required",
+                        401
+                    );
+
+                case "INVITATION_NOT_FOUND":
+                    throw createError(
+                        "Invalid invitation link",
+                        404
+                    );
+
+                case "INVITATION_EXPIRED":
+                    throw createError(
+                        "Invitation link has expired",
+                        410
+                    );
+
+                case "INVITATION_ALREADY_PROCESSED":
+                    throw createError(
+                        "Invitation link has already been used or revoked",
+                        409
+                    );
+
+                case "ALREADY_GROUP_MEMBER":
+                    throw createError(
+                        "You are already a member of this group",
+                        409
+                    );
+            }
+        }
+
+        // 10. Forward unexpected errors
+        throw error;
+    }
 }
