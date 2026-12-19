@@ -151,3 +151,48 @@ export async function getGroupMembers(groupId) {
 
     return data;
 }
+// Remove a member from a group
+export async function removeGroupMember(
+    groupId,
+    actorId,
+    targetUserId
+) {
+
+    // 1. Call Supabase SQL function
+    const { data, error } = await supabase.rpc(
+        "remove_group_member",
+        {
+            p_group_id: groupId,
+            p_actor_id: actorId,
+            p_target_user_id: targetUserId
+        }
+    );
+
+    // 2. Handle database errors
+    if (error) {
+        throw error;
+    }
+
+    // 3. Return removed membership details
+    return data;
+}
+// Allow an authenticated member to leave a group
+export async function leaveGroup(groupId, userId) {
+
+    // 1. Call Supabase SQL function
+    const { data, error } = await supabase.rpc(
+        "leave_group",
+        {
+            p_group_id: groupId,
+            p_user_id: userId
+        }
+    );
+
+    // 2. Handle database errors
+    if (error) {
+        throw error;
+    }
+
+    // 3. Return removed membership details
+    return data;
+}   

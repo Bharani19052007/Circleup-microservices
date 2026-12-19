@@ -260,3 +260,193 @@ export async function getGroupMembers(groupId, userId) {
 
     return members;
 }
+// Remove a member from a group
+export async function removeGroupMember(
+    groupId,
+    targetUserId,
+    user
+) {
+
+    // 1. Validate authenticated user
+    if (!user?.id) {
+        throw createError(
+            "Authentication required",
+            401
+        );
+    }
+
+    // 2. Define UUID validation pattern
+    const uuidRegex =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    // 3. Validate group ID
+    if (
+        typeof groupId !== "string" ||
+        !uuidRegex.test(groupId)
+    ) {
+        throw createError(
+            "Invalid group ID",
+            400
+        );
+    }
+
+    // 4. Validate target user ID
+    if (
+        typeof targetUserId !== "string" ||
+        !uuidRegex.test(targetUserId)
+    ) {
+        throw createError(
+            "Invalid user ID",
+            400
+        );
+    }
+
+    // 5. Extract authenticated user ID
+    const actorId = user.id;
+
+    try {
+
+        // 6. Call repository layer
+        const result =
+            await groupRepository.removeGroupMember(
+                groupId,
+                actorId,
+                targetUserId
+            );
+
+        // 7. Return removed member details
+        return result;
+
+    } catch (error) {
+
+        // 8. Handle PostgreSQL exceptions
+        if (error.code === "P0001") {
+
+            switch (error.message) {
+
+                case "AUTHENTICATION_REQUIRED":
+                    throw createError(
+                        "Authentication required",
+                        401
+                    );
+
+                case "INVALID_REQUEST":
+                    throw createError(
+                        "Invalid request",
+                        400
+                    );
+
+                case "GROUP_NOT_FOUND":
+                    throw createError(
+                        "Group not found",
+                        404
+                    );
+
+                case "GROUP_OWNER_REQUIRED":
+                    throw createError(
+                        "Only the group owner can remove members",
+                        403
+                    );
+
+                case "OWNER_CANNOT_REMOVE_SELF":
+                    throw createError(
+                        "Group owner cannot remove themselves",
+                        409
+                    );
+
+                case "GROUP_MEMBER_NOT_FOUND":
+                    throw createError(
+                        "Group member not found",
+                        404
+                    );
+            }
+        }
+
+        // 9. Forward unexpected errors
+        throw error;
+    }
+}
+// Allow an authenticated member to leave a group
+export async function leaveGroup(groupId, user) {
+
+    // 1. Validate authenticated user
+    if (!user?.id) {
+        throw createError(
+            "Authentication required",
+            401
+        );
+    }
+
+    // 2. Define UUID validation pattern
+    const uuidRegex =
+        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    // 3. Validate group ID
+    if (
+        typeof groupId !== "string" ||
+        !uuidRegex.test(groupId)
+    ) {
+        throw createError(
+            "Invalid group ID",
+            400
+        );
+    }
+
+    // 4. Extract authenticated user ID
+    const userId = user.id;
+
+    try {
+
+        // 5. Call repository layer
+        const result =
+            await groupRepository.leaveGroup(
+                groupId,
+                userId
+            );
+
+        // 6. Return successful result
+        return result;
+
+    } catch (error) {
+
+        // 7. Handle PostgreSQL exceptions
+        if (error.code === "P0001") {
+
+            switch (error.message) {
+
+                case "AUTHENTICATION_REQUIRED":
+                    throw createError(
+                        "Authentication required",
+                        401
+                    );
+
+                case "INVALID_GROUP_ID":
+                    throw createError(
+                        "Invalid group ID",
+                        400
+                    );
+
+                case "GROUP_NOT_FOUND":
+                    throw createError(
+                        "Group not found",
+                        404
+                    );
+
+                case "OWNER_CANNOT_LEAVE":
+                    throw createError(
+                        "Transfer group ownership before leaving",
+                        409
+                    );
+
+                case "GROUP_MEMBER_NOT_FOUND":
+                    throw createError(
+                        "You are not a member of this group",
+                        404
+                    );
+            }
+        }
+
+        // 8. Forward unexpected errors
+        throw error;
+    }
+}
