@@ -3,6 +3,7 @@ import express from "express";
 import { authenticate }
     from "../middleware/auth.middleware.js";
 
+
 import {
     createGroup,
     getMyGroups,
@@ -19,7 +20,13 @@ import {
     getGroupInvitations
 } from "../controllers/invitation.controller.js";
 
+
+import groupSettingsRoutes
+    from "./groupSettings.routes.js";
+
 const router = express.Router();
+
+router.use(groupSettingsRoutes);
 
 // 1. Create group
 router.post("/", authenticate, createGroup);
