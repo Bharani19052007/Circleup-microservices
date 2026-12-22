@@ -1,16 +1,162 @@
+import "dotenv/config";
+
+import { createServer } from "node:http";
+import { once } from "node:events";
+
 import app from "./app.js";
+
+import {
+    startGrpcServer,
+    stopGrpcServer
+} from "./grpc/grpc.server.js";
+
+
+// ==========================================
+// 1. SERVER CONFIGURATION
+// ==========================================
 
 const PORT = Number(process.env.PORT || 3002);
 
-const server = app.listen(PORT, () => {
-    console.log("==============================");
-    console.log("CircleUp Group Microservice");
-    console.log(`Server running on port ${PORT}`);
-    console.log(`http://localhost:${PORT}`);
-    console.log("==============================");
-});
+const httpServer = createServer(app);
 
-server.on("error", (error) => {
-    console.error("Server error:", error.message);
-    process.exit(1);
-});
+let grpcStarted = false;
+let stopping = false;
+
+
+// ==========================================
+// 2. START REST AND GRPC SERVERS
+// ==========================================
+
+async function startServers() {
+
+    // Validate REST port
+    if (
+        !Number.isInteger(PORT) ||
+        PORT < 1 ||
+        PORT > 65535
+    ) {
+        throw new Error("Invalid REST server port");
+    }
+
+    // Start gRPC server
+    await startGrpcServer();
+
+    grpcStarted = true;
+
+    // Start REST server
+    httpServer.listen(PORT);
+
+    await once(httpServer, "listening");
+
+    console.log("====================================");
+    console.log("CircleUp Group Microservice");
+    console.log(`REST server running on port ${PORT}`);
+    console.log(`http://localhost:${PORT}`);
+    console.log(`Health: http://localhost:${PORT}/health`);
+    console.log("REST and gRPC servers started successfully");
+    console.log("====================================");
+}
+
+
+// ==========================================
+// 3. STOP REST SERVER
+// ==========================================
+
+function stopRestServer() {
+
+    if (!httpServer.listening) {
+        return Promise.resolve();
+    }
+
+    return new Promise((resolve) => {
+
+        const timeout = setTimeout(() => {
+
+            console.warn(
+                "Forcing REST connections to close"
+            );
+
+            httpServer.closeAllConnections();
+
+        }, 10000);
+
+        httpServer.close(() => {
+
+            clearTimeout(timeout);
+
+            console.log(
+                "REST server stopped successfully"
+            );
+
+            resolve();
+        });
+    });
+}
+
+
+// ==========================================
+// 4. GRACEFUL SHUTDOWN
+// ==========================================
+
+async function shutdown() {
+
+    if (stopping) {
+        return;
+    }
+
+    stopping = true;
+
+    console.log("====================================");
+    console.log("Shutting down Group Service...");
+
+    await Promise.all([
+        stopRestServer(),
+
+        grpcStarted
+            ? stopGrpcServer()
+            : Promise.resolve()
+    ]);
+
+    console.log("All servers stopped");
+    console.log("====================================");
+}
+
+
+// ==========================================
+// 5. START APPLICATION
+// ==========================================
+
+try {
+
+    await startServers();
+
+    // Handle runtime REST server errors
+    httpServer.on("error", (error) => {
+
+        console.error(
+            "REST server error:",
+            error.message
+        );
+
+        process.exitCode = 1;
+
+        void shutdown();
+    });
+
+    // Handle Ctrl + C
+    process.on("SIGINT", shutdown);
+
+    // Handle termination signal
+    process.on("SIGTERM", shutdown);
+
+} catch (error) {
+
+    console.error(
+        "Server startup failed:",
+        error.message
+    );
+
+    process.exitCode = 1;
+
+    await shutdown();
+}

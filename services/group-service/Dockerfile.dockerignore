@@ -1,0 +1,23 @@
+# Exclude everything by default
+**
+
+# Include Group Service dependencies and source
+!services/
+!services/group-service/
+!services/group-service/package.json
+!services/group-service/package-lock.json
+!services/group-service/src/
+!services/group-service/src/**
+
+# Include shared proto files
+!proto/
+!proto/**
+
+# Exclude sensitive files
+**/.env
+**/.env.*
+**/*.key
+**/*.pem
+**/*.crt
+**/node_modules
+**/.git
