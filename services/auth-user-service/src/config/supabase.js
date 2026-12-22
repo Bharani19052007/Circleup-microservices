@@ -4,5 +4,4 @@ dotenv.config();
 const URL=process.env.SUPABASE_URL;
 const KEY=process.env.SUPABASE_SERVICE_ROLE_KEY;
 const supabase=createClient(URL,KEY);
-
 export default supabase;
