@@ -1,0 +1,12 @@
+services:
+  media-service:
+    build: .
+    container_name: circleup-media-service
+    ports:
+      - "5004:5004"
+      - "50054:50054"
+    env_file:
+      - .env
+    volumes:
+      - ./certs:/app/certs:ro
+    restart: unless-stopped

@@ -107,6 +107,7 @@ export const getGroupMedia = async (groupId) => {
     const mediaWithUrls = await Promise.all(
         data.map(async (media) => {
 
+            // Generate original image URL
             const { data: originalUrl, error: originalError } =
                 await supabase.storage
                     .from(BUCKET_NAME)
@@ -116,19 +117,27 @@ export const getGroupMedia = async (groupId) => {
                 throw new Error(originalError.message);
             }
 
-            const { data: thumbnailUrl, error: thumbnailError } =
-                await supabase.storage
-                    .from(BUCKET_NAME)
-                    .createSignedUrl(media.thumbnail_path, 3600);
+            // Generate thumbnail URL only if thumbnail exists
+            let thumbnailSignedUrl = null;
 
-            if (thumbnailError) {
-                throw new Error(thumbnailError.message);
+            if (media.thumbnail_path) {
+
+                const { data: thumbnailUrl, error: thumbnailError } =
+                    await supabase.storage
+                        .from(BUCKET_NAME)
+                        .createSignedUrl(media.thumbnail_path, 3600);
+
+                if (thumbnailError) {
+                    throw new Error(thumbnailError.message);
+                }
+
+                thumbnailSignedUrl = thumbnailUrl.signedUrl;
             }
 
             return {
                 ...media,
                 imageUrl: originalUrl.signedUrl,
-                thumbnailUrl: thumbnailUrl.signedUrl
+                thumbnailUrl: thumbnailSignedUrl
             };
         })
     );
@@ -238,3 +247,202 @@ export const getGroupStorageUsage = async (groupId) => {
     };
 };
 
+
+export const getGroupMediaCount = async (groupId) => {
+
+    const { count, error } = await supabase
+        .from("media")
+        .select("*", { count: "exact", head: true })
+        .eq("group_id", groupId);
+
+   if (error) {
+    console.error("Supabase Count Query Error:", {
+    name: error.name,
+    message: error.message,
+    code: error.code,
+    details: error.details,
+    hint: error.hint,
+    status: error.status,
+    stack: error.stack
+});
+}
+
+    return count ?? 0;
+};
+
+
+export const getMemberStorageUsage = async (groupId, userId) => {
+
+    const { data, error } = await supabase
+        .from("media")
+        .select("file_size, thumbnail_size")
+        .eq("group_id", groupId)
+        .eq("uploaded_by", userId);
+
+    if (error) {
+        throw new Error(error.message);
+    }
+
+    const totalBytes = data.reduce(
+        (total, media) =>
+            total +
+            Number(media.file_size) +
+            Number(media.thumbnail_size || 0),
+        0
+    );
+
+    return {
+        groupId,
+        userId,
+        totalBytes
+    };
+};
+
+
+export const deleteGroupMedia = async (groupId) => {
+
+    // 1. Fetch all media records belonging to the group
+    const { data: mediaList, error: fetchError } = await supabase
+        .from("media")
+        .select("id, file_path, thumbnail_path")
+        .eq("group_id", groupId);
+
+    if (fetchError) {
+        throw new Error(fetchError.message);
+    }
+
+    // No media available for this group
+    if (mediaList.length === 0) {
+        return {
+            success: true,
+            deletedCount: 0
+        };
+    }
+
+    // 2. Collect original image and thumbnail paths
+    const pathsToRemove = mediaList.flatMap((media) => [
+        media.file_path,
+        ...(media.thumbnail_path ? [media.thumbnail_path] : [])
+    ]);
+
+    // 3. Delete images from Supabase Storage
+    const { error: storageError } = await supabase.storage
+        .from(BUCKET_NAME)
+        .remove(pathsToRemove);
+
+    if (storageError) {
+        throw new Error(storageError.message);
+    }
+
+    // 4. Delete media records from database
+    const { error: dbError } = await supabase
+        .from("media")
+        .delete()
+        .eq("group_id", groupId);
+
+    if (dbError) {
+        throw new Error(dbError.message);
+    }
+
+    return {
+        success: true,
+        deletedCount: mediaList.length
+    };
+};
+
+export const getGroupProfileMedia = async (groupId) => {
+    const { data, error } = await supabase
+        .from("group_profile_media")
+        .select("media_id")
+        .eq("group_id", groupId)
+        .single();
+
+    if (error) {
+        if (error.code === "PGRST116") {
+            return null;
+        }
+
+        throw new Error(error.message);
+    }
+
+    if (!data.media_id) {
+        return null;
+    }
+
+    const { data: media, error: mediaError } = await supabase
+        .from("media")
+        .select("id, file_path")
+        .eq("id", data.media_id)
+        .single();
+
+    if (mediaError) {
+        throw new Error(mediaError.message);
+    }
+
+    const { data: signedUrl, error: urlError } = await supabase.storage
+        .from(BUCKET_NAME)
+        .createSignedUrl(media.file_path, 3600);
+
+    if (urlError) {
+        throw new Error(urlError.message);
+    }
+
+    return {
+        mediaId: media.id,
+        fileUrl: signedUrl.signedUrl
+    };
+};
+
+export const updateGroupProfileMedia = async (groupId, mediaId) => {
+    // Check whether the media belongs to this group
+    const { data: media, error: mediaError } = await supabase
+        .from("media")
+        .select("id")
+        .eq("id", mediaId)
+        .eq("group_id", groupId)
+        .single();
+
+    if (mediaError || !media) {
+        throw new Error("Media not found in this group");
+    }
+
+    // Insert or update the group's profile media
+    const { error } = await supabase
+        .from("group_profile_media")
+        .upsert(
+            {
+                group_id: groupId,
+                media_id: mediaId,
+                updated_at: new Date().toISOString()
+            },
+            { onConflict: "group_id" }
+        );
+
+    if (error) {
+        throw new Error(error.message);
+    }
+
+    return {
+        success: true,
+        message: "Group profile media updated successfully"
+    };
+};
+
+export const deleteGroupProfileMedia = async (groupId) => {
+    const { data, error } = await supabase
+        .from("group_profile_media")
+        .delete()
+        .eq("group_id", groupId)
+        .select("group_id");
+
+    if (error) {
+        throw new Error(error.message);
+    }
+
+    return {
+        success: true,
+        message: data.length > 0
+            ? "Group profile media deleted successfully"
+            : "No profile media found for this group"
+    };
+};
