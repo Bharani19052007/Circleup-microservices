@@ -5,6 +5,7 @@ import helmet from 'helmet'
 import healthRoutes from './routes/health.routes.js'
 import locationRoutes from './routes/location.routes.js'
 import errorHandler from './middleware/error.middleware.js'
+import pinRoutes from "./routes/pin.routes.js"
 
 const app = express()
 
@@ -21,6 +22,7 @@ app.get('/', (req, res) => {
 // Routes
 app.use('/', healthRoutes)
 app.use('/location', locationRoutes)
+app.use('/location',pinRoutes)
 
 // Error handling middleware
 app.use(errorHandler)
