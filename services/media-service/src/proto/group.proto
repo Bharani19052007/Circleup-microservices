@@ -1,0 +1,70 @@
+
+syntax = "proto3";
+
+package circleup.group.v1;
+
+service GroupService {
+    rpc CheckGroupExists (GroupRequest)
+        returns (GroupExistsResponse);
+
+    rpc CheckMembership (MembershipRequest)
+        returns (MembershipResponse);
+
+    rpc CheckGroupPermission (PermissionRequest)
+        returns (PermissionResponse);
+
+    rpc GetStorageLimit (GroupRequest)
+        returns (StorageLimitResponse);
+
+    rpc CheckFeatureEnabled (FeatureRequest)
+        returns (FeatureResponse);
+
+    rpc GetGroupRules (GroupRequest)
+        returns (GroupRulesResponse);
+}
+
+message GroupRequest {
+    string group_id = 1;
+}
+
+message MembershipRequest {
+    string group_id = 1;
+    string user_id = 2;
+}
+
+message PermissionRequest {
+    string group_id = 1;
+    string user_id = 2;
+    string permission = 3;
+}
+
+message FeatureRequest {
+    string group_id = 1;
+    string feature = 2;
+}
+
+message GroupExistsResponse {
+    bool exists = 1;
+}
+
+message MembershipResponse {
+    bool is_member = 1;
+}
+
+message PermissionResponse {
+    bool allowed = 1;
+}
+
+message StorageLimitResponse {
+    string group_id = 1;
+    int64 storage_limit_bytes = 2;
+}
+
+message FeatureResponse {
+    bool enabled = 1;
+}
+
+message GroupRulesResponse {
+    string group_id = 1;
+    string rules_json = 2;
+}
