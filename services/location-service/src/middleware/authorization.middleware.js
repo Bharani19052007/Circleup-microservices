@@ -1,32 +1,52 @@
-import supabase from '../config/supabase.js'
+import grpc from '@grpc/grpc-js'
+import { checkMembership } from '../grpc/group.client.js'
 
 export const authorizeGroupMember = async (req, res, next) => {
     try {
-        const userId = req.user.id
-        const { groupId } = req.body
+        const userId = req.user?.id
+        const groupId = req.params.groupId ?? req.body?.groupId
 
-        const { data, error } = await supabase
-            .schema('group_service')
-            .from('group_members')
-            .select('id')
-            .eq('user_id', userId)
-            .eq('group_id', groupId)
-            .limit(1)
-            .maybeSingle()
-
-        if (error) {
-            throw error
+        if (!userId) {
+            return res.status(401).json({
+                message: 'Authentication required'
+            })
         }
 
-        if (!data) {
+        if (!groupId) {
+            return res.status(400).json({
+                message: 'Group ID is required'
+            })
+        }
+
+        const response = await checkMembership(groupId, userId)
+
+        if (response?.is_member !== true) {
             return res.status(403).json({
                 message: 'You are not a member of this group'
             })
         }
 
+        req.groupRole = response.role
+
         next()
 
     } catch (error) {
-        next(error)
+        console.error('Group gRPC error:', error.code)
+
+        if (error.code === grpc.status.UNAVAILABLE) {
+            return res.status(503).json({
+                message: 'Group Service is unavailable'
+            })
+        }
+
+        if (error.code === grpc.status.DEADLINE_EXCEEDED) {
+            return res.status(504).json({
+                message: 'Group Service request timed out'
+            })
+        }
+
+        return res.status(502).json({
+            message: 'Unable to verify group membership'
+        })
     }
 }

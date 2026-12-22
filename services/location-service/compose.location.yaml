@@ -1,0 +1,26 @@
+services:
+  location-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+
+    image: location-service:latest
+
+    ports:
+      - "5000:5000"
+
+    env_file:
+      - .env
+
+    volumes:
+      - ./certs:/app/certs:ro
+
+    restart: unless-stopped
+
+    networks:
+      - circleup-network
+
+networks:
+  circleup-network:
+    name: circleup-network
+    driver: bridge
