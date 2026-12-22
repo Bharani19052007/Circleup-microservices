@@ -1,0 +1,124 @@
+
+syntax = "proto3";
+
+package media;
+
+// ==========================================
+// MEDIA SERVICE
+// ==========================================
+
+service MediaService {
+
+    // 1. Get group storage usage
+    rpc GetGroupStorageUsage (GroupRequest)
+        returns (StorageUsageResponse);
+
+    // 2. Get total media count in a group
+    rpc GetGroupMediaCount (GroupRequest)
+        returns (GroupMediaCountResponse);
+
+    // 3. Get group media summary
+    rpc GetGroupMediaSummary (GroupRequest)
+        returns (GroupMediaSummaryResponse);
+
+    // 4. Get member storage usage
+    rpc GetMemberStorageUsage (MemberStorageRequest)
+        returns (MemberStorageResponse);
+
+    // 5. Get all media belonging to a group
+    rpc GetGroupMedia (GroupRequest)
+        returns (GroupMediaResponse);
+
+    // 6. Delete all media belonging to a group
+    rpc DeleteGroupMedia (GroupRequest)
+        returns (DeleteGroupMediaResponse);
+
+    // 7. Get group profile media
+    rpc GetGroupProfileMedia (GroupRequest)
+        returns (ProfileMediaResponse);
+
+    // 8. Update group profile media
+    rpc UpdateGroupProfileMedia (UpdateGroupProfileMediaRequest)
+        returns (OperationResponse);
+
+    // 9. Delete group profile media
+    rpc DeleteGroupProfileMedia (GroupRequest)
+        returns (OperationResponse);
+}
+
+
+// ==========================================
+// REQUEST MESSAGES
+// ==========================================
+
+message GroupRequest {
+    string group_id = 1;
+}
+
+message MemberStorageRequest {
+    string group_id = 1;
+    string user_id = 2;
+}
+
+message UpdateGroupProfileMediaRequest {
+    string group_id = 1;
+    string media_id = 2;
+}
+
+
+// ==========================================
+// RESPONSE MESSAGES
+// ==========================================
+
+message StorageUsageResponse {
+    string group_id = 1;
+    int64 total_bytes = 2;
+    double total_kb = 3;
+    double total_mb = 4;
+}
+
+message GroupMediaCountResponse {
+    int32 count = 1;
+}
+
+message GroupMediaSummaryResponse {
+    string group_id = 1;
+    int32 media_count = 2;
+    int64 total_bytes = 3;
+}
+
+message MemberStorageResponse {
+    string group_id = 1;
+    string user_id = 2;
+    int64 total_bytes = 3;
+}
+
+message GroupMediaResponse {
+    repeated MediaItem media = 1;
+}
+
+message MediaItem {
+    string media_id = 1;
+    string file_name = 2;
+    string mime_type = 3;
+    string file_url = 4;
+    string thumbnail_url = 5;
+    int64 file_size = 6;
+    string uploaded_by = 7;
+    string created_at = 8;
+}
+
+message DeleteGroupMediaResponse {
+    bool success = 1;
+    int32 deleted_count = 2;
+}
+
+message ProfileMediaResponse {
+    string media_id = 1;
+    string file_url = 2;
+}
+
+message OperationResponse {
+    bool success = 1;
+    string message = 2;
+}
