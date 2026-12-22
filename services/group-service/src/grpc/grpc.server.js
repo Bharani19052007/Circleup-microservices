@@ -1,4 +1,5 @@
 import "dotenv/config";
+import fs from "node:fs";
 
 import {
     grpc,
@@ -24,6 +25,12 @@ const GRPC_HOST =
 const GRPC_PORT =
     Number(process.env.GRPC_PORT || 50052);
 
+const TLS_CERT_PATH =
+    process.env.GRPC_TLS_CERT_PATH;
+
+const TLS_KEY_PATH =
+    process.env.GRPC_TLS_KEY_PATH;
+
 
 // ==========================================
 // 2. VALIDATE CONFIGURATION
@@ -37,16 +44,47 @@ if (
     throw new Error("Invalid GRPC_PORT");
 }
 
-// Restrict plaintext transport to local development
-if (GRPC_HOST !== "127.0.0.1") {
+if (!TLS_CERT_PATH || !TLS_KEY_PATH) {
     throw new Error(
-        "Configure TLS before enabling remote gRPC access"
+        "gRPC TLS certificate configuration is missing"
+    );
+}
+
+if (!fs.existsSync(TLS_CERT_PATH)) {
+    throw new Error(
+        "gRPC TLS certificate file not found"
+    );
+}
+
+if (!fs.existsSync(TLS_KEY_PATH)) {
+    throw new Error(
+        "gRPC TLS private key file not found"
     );
 }
 
 
 // ==========================================
-// 3. CREATE GRPC SERVER
+// 3. CREATE TLS SERVER CREDENTIALS
+// ==========================================
+
+const serverCredentials =
+    grpc.ServerCredentials.createSsl(
+        null,
+        [
+            {
+                private_key:
+                    fs.readFileSync(TLS_KEY_PATH),
+
+                cert_chain:
+                    fs.readFileSync(TLS_CERT_PATH)
+            }
+        ],
+        false
+    );
+
+
+// ==========================================
+// 4. CREATE GRPC SERVER
 // ==========================================
 
 const grpcServer = new grpc.Server({
@@ -62,7 +100,7 @@ const grpcServer = new grpc.Server({
 
 
 // ==========================================
-// 4. CREATE AUTHENTICATED HANDLERS
+// 5. CREATE AUTHENTICATED HANDLERS
 // ==========================================
 
 const groupHandlers = createGroupHandlers(
@@ -71,7 +109,7 @@ const groupHandlers = createGroupHandlers(
 
 
 // ==========================================
-// 5. REGISTER GROUP SERVICE
+// 6. REGISTER GROUP SERVICE
 // ==========================================
 
 grpcServer.addService(
@@ -81,20 +119,19 @@ grpcServer.addService(
 
 
 // ==========================================
-// 6. START GRPC SERVER
+// 7. START SECURE GRPC SERVER
 // ==========================================
 
 export function startGrpcServer() {
 
     return new Promise((resolve, reject) => {
 
-        const address = `${GRPC_HOST}:${GRPC_PORT}`;
+        const address =
+            `${GRPC_HOST}:${GRPC_PORT}`;
 
         grpcServer.bindAsync(
             address,
-
-            // Local development only
-            grpc.ServerCredentials.createInsecure(),
+            serverCredentials,
 
             (error, port) => {
 
@@ -118,6 +155,12 @@ export function startGrpcServer() {
 
                 console.log(
                     `gRPC server running on ${GRPC_HOST}:${port}`
+                );
+
+                console.log("TLS enabled");
+
+                console.log(
+                    "Authentication enabled"
                 );
 
                 console.log(
@@ -144,7 +187,7 @@ export function startGrpcServer() {
 
 
 // ==========================================
-// 7. GRACEFUL SERVER SHUTDOWN
+// 8. GRACEFUL SERVER SHUTDOWN
 // ==========================================
 
 export function stopGrpcServer() {

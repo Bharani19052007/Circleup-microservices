@@ -87,6 +87,10 @@ function verifyServiceKey(receivedKey, expectedKey) {
 // 5. AUTHENTICATE INTERNAL MICROSERVICE
 // ==========================================
 
+// ==========================================
+// 5. AUTHENTICATE INTERNAL MICROSERVICE
+// ==========================================
+
 function authenticateService(call) {
 
     const serviceName = getMetadataValue(
@@ -99,27 +103,45 @@ function authenticateService(call) {
         "x-service-key"
     );
 
-    if (!serviceName || !serviceKey) {
-
-        throw createGrpcError(
-            "Service credentials are required",
-            grpc.status.UNAUTHENTICATED
-        );
-    }
-
-    // Currently only Media Service is configured
-    if (
-        serviceName !== "media-service" ||
-        !verifyServiceKey(
+    // Verify Media Service credentials
+    const isMediaService =
+        serviceName === "media-service" &&
+        verifyServiceKey(
             serviceKey,
             mediaServiceKey
-        )
-    ) {
+        );
+
+    // Verify Location Service credentials
+    const isLocationService =
+        serviceName === "location-service" &&
+        locationServiceKey &&
+        verifyServiceKey(
+            serviceKey,
+            locationServiceKey
+        );
+
+    // Reject invalid service credentials
+    if (!isMediaService && !isLocationService) {
 
         throw createGrpcError(
             "Invalid service credentials",
             grpc.status.UNAUTHENTICATED
         );
+    }
+
+    // Restrict Location Service permissions
+    if (serviceName === "location-service") {
+
+        const allowedMethod =
+            "/circleup.group.v1.GroupService/CheckMembership";
+
+        if (call.getPath() !== allowedMethod) {
+
+            throw createGrpcError(
+                "Location Service may only check membership",
+                grpc.status.PERMISSION_DENIED
+            );
+        }
     }
 
     return serviceName;
@@ -226,4 +248,21 @@ export async function authenticateCall(
         service,
         userId
     };
-}   
+}
+const locationServiceKey =
+    process.env.LOCATION_SERVICE_GRPC_KEY;
+
+if (
+    locationServiceKey !== undefined &&
+    (
+        !/^[a-fA-F0-9]{64}$/.test(locationServiceKey) ||
+        verifyServiceKey(
+            locationServiceKey,
+            mediaServiceKey
+        )
+    )
+) {
+    throw new Error(
+        "LOCATION_SERVICE_GRPC_KEY must be a distinct 64-character hex key"
+    );
+}
