@@ -1,7 +1,7 @@
-import supabase from "../config/supabase.js";
+import supabase, { supabaseAuth } from "../config/supabase.js";
 import { createClient } from "@supabase/supabase-js";
 const registerUser = async (email,password)=>{
-    const {data,error} = await supabase.auth.signUp({
+    const {data,error} = await supabaseAuth.auth.signUp({
         email:email,
         password:password
     });
@@ -11,7 +11,7 @@ const registerUser = async (email,password)=>{
     return data;
 }
 const loginUser = async (email,password)=>{
-    const {data,error} = await supabase.auth.signInWithPassword({
+    const {data,error} = await supabaseAuth.auth.signInWithPassword({
         email:email,
         password:password
     });
