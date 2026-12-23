@@ -12,19 +12,30 @@ export const authenticateUser = async (req, res, next) => {
 
         const token = authHeader.split(' ')[1]
 
-        const { data, error } = await supabase.auth.getUser(token)
-            if (error) {
-        console.error('Auth error:', error.message)
-        console.error('Error code:', error.code)
-    }
+        if (!token) {
+            return res.status(401).json({
+                message: 'Access token is required'
+            })
+        }
 
-        if (error || !data.user) {
+        const { data, error } = await supabase.auth.getUser(token)
+
+        if (error) {
+            console.error('Auth error:', error.message)
+            console.error('Error code:', error.code)
+        }
+
+        if (error || !data?.user) {
             return res.status(401).json({
                 message: 'Invalid or expired access token'
             })
         }
 
+        // Store the verified user
         req.user = data.user
+
+        // Store the verified access token for internal gRPC calls
+        req.token = token
 
         next()
 
