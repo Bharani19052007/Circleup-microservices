@@ -1,4 +1,4 @@
-import supabase from "../config/supabase.js";
+import supabaseAuth from "../config/supabaseAuth.js";
 
 const debug = process.env.NODE_ENV === "development";
 
@@ -29,9 +29,9 @@ export async function authenticate(req, res, next) {
 
     try {
 
-        // 4. Verify token using Supabase Auth
+        // 4. Verify token using common Supabase Auth
         const { data, error } =
-            await supabase.auth.getUser(token);
+            await supabaseAuth.auth.getUser(token);
 
         // 5. Debug authentication result
         if (debug) {

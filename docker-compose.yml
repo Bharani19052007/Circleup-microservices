@@ -1,0 +1,114 @@
+name: circleup-team
+
+services:
+  auth-user-service:
+    build:
+      context: ./services/auth-user-service
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:5001:5001"
+    env_file:
+      - ./services/auth-user-service/.env
+    environment:
+      NODE_ENV: production
+      PORT: "5001"
+      AUTH_GRPC_ENABLED: "false"
+    restart: unless-stopped
+    networks:
+      - circleup-network
+
+  group-service:
+    build:
+      context: .
+      dockerfile: services/group-service/Dockerfile
+    image: circleup-group-service:1.0.0
+    restart: unless-stopped
+    init: true
+    env_file:
+      - ./services/group-service/.env
+    environment:
+      NODE_ENV: production
+      PORT: "3002"
+      GRPC_HOST: "0.0.0.0"
+      GRPC_PORT: "50052"
+      GRPC_TLS_CERT_PATH: /app/certs/group.crt
+      GRPC_TLS_KEY_PATH: /app/certs/group.key
+    ports:
+      - "127.0.0.1:3002:3002"
+      - "127.0.0.1:50052:50052"
+    volumes:
+      - type: bind
+        source: ${CIRCLEUP_CERT_DIR:?Set CIRCLEUP_CERT_DIR to the Group TLS directory}
+        target: /app/certs
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 25s
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3002/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - circleup-network
+
+  media-service:
+    build:
+      context: ./services/media-service
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:5004:5004"
+      - "127.0.0.1:50054:50054"
+    env_file:
+      - ./services/media-service/.env
+    volumes:
+      - type: bind
+        source: ./services/media-service/certs
+        target: /app/certs
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    networks:
+      - circleup-network
+
+  location-service:
+    build:
+      context: ./services/location-service
+      dockerfile: Dockerfile
+    image: location-service:latest
+    ports:
+      - "127.0.0.1:5000:5000"
+    env_file:
+      - ./services/location-service/.env
+    environment:
+      LOCATION_GRPC_ENABLED: "true"
+      LOCATION_GRPC_PORT: "50053"
+      LOCATION_GRPC_CERT_PATH: /app/certs/location.crt
+      LOCATION_GRPC_KEY_PATH: /app/certs/location.key
+    volumes:
+      - type: bind
+        source: ${LOCATION_CERT_DIR:?Set LOCATION_CERT_DIR}
+        target: /app/certs
+        read_only: true
+        bind:
+          create_host_path: false
+    restart: unless-stopped
+    networks:
+      - circleup-network
+
+networks:
+  circleup-network:
+    name: circleup-network
+    driver: bridge

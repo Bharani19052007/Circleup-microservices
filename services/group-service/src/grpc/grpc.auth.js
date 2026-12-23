@@ -4,15 +4,18 @@ import { timingSafeEqual } from "node:crypto";
 
 import { grpc } from "./grpc.config.js";
 
-import supabase from "../config/supabase.js";
+import supabaseAuth from "../config/supabaseAuth.js";
 
 
 // ==========================================
-// 1. LOAD INTERNAL SERVICE KEY
+// 1. LOAD INTERNAL SERVICE KEYS
 // ==========================================
 
 const mediaServiceKey =
     process.env.MEDIA_SERVICE_GRPC_KEY;
+
+const locationServiceKey =
+    process.env.LOCATION_SERVICE_GRPC_KEY;
 
 if (
     !mediaServiceKey ||
@@ -20,6 +23,21 @@ if (
 ) {
     throw new Error(
         "MEDIA_SERVICE_GRPC_KEY is missing or invalid"
+    );
+}
+
+if (
+    locationServiceKey !== undefined &&
+    (
+        !/^[a-fA-F0-9]{64}$/.test(locationServiceKey) ||
+        verifyServiceKey(
+            locationServiceKey,
+            mediaServiceKey
+        )
+    )
+) {
+    throw new Error(
+        "LOCATION_SERVICE_GRPC_KEY must be a distinct 64-character hex key"
     );
 }
 
@@ -87,10 +105,6 @@ function verifyServiceKey(receivedKey, expectedKey) {
 // 5. AUTHENTICATE INTERNAL MICROSERVICE
 // ==========================================
 
-// ==========================================
-// 5. AUTHENTICATE INTERNAL MICROSERVICE
-// ==========================================
-
 function authenticateService(call) {
 
     const serviceName = getMetadataValue(
@@ -149,7 +163,7 @@ function authenticateService(call) {
 
 
 // ==========================================
-// 6. AUTHENTICATE SUPABASE USER
+// 6. AUTHENTICATE COMMON SUPABASE USER
 // ==========================================
 
 async function authenticateUser(call) {
@@ -176,7 +190,8 @@ async function authenticateUser(call) {
 
     try {
 
-        result = await supabase.auth.getUser(token);
+        // Verify JWT using common Auth project
+        result = await supabaseAuth.auth.getUser(token);
 
     } catch {
 
@@ -248,21 +263,4 @@ export async function authenticateCall(
         service,
         userId
     };
-}
-const locationServiceKey =
-    process.env.LOCATION_SERVICE_GRPC_KEY;
-
-if (
-    locationServiceKey !== undefined &&
-    (
-        !/^[a-fA-F0-9]{64}$/.test(locationServiceKey) ||
-        verifyServiceKey(
-            locationServiceKey,
-            mediaServiceKey
-        )
-    )
-) {
-    throw new Error(
-        "LOCATION_SERVICE_GRPC_KEY must be a distinct 64-character hex key"
-    );
 }

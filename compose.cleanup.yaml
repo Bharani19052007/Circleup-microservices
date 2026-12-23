@@ -1,0 +1,27 @@
+services:
+  location-cleanup-worker:
+    image: circleup-group-service:1.0.0
+    command: ["node", "src/workers/locationCleanup.js"]
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 50s
+    healthcheck:
+      disable: true
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    env_file:
+      - ./services/group-service/.env
+    environment:
+      LOCATION_GRPC_HOST: location-service
+      LOCATION_GRPC_PORT: "50053"
+      LOCATION_GRPC_CA_PATH: /app/certs/circleup-ca.pem
+      LOCATION_GRPC_TIMEOUT_MS: "10000"
+    volumes:
+      - type: bind
+        source: ${CIRCLEUP_CERT_DIR:?Set CIRCLEUP_CERT_DIR}/circleup-ca.pem
+        target: /app/certs/circleup-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [circleup-network]

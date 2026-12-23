@@ -4,9 +4,10 @@ import { checkMembership } from '../grpc/group.client.js'
 export const authorizeGroupMember = async (req, res, next) => {
     try {
         const userId = req.user?.id
+        const token = req.token
         const groupId = req.params.groupId ?? req.body?.groupId
 
-        if (!userId) {
+        if (!userId || !token) {
             return res.status(401).json({
                 message: 'Authentication required'
             })
@@ -18,7 +19,12 @@ export const authorizeGroupMember = async (req, res, next) => {
             })
         }
 
-        const response = await checkMembership(groupId, userId)
+        // Forward the authenticated user's JWT to Group Service
+        const response = await checkMembership(
+            groupId,
+            userId,
+            token
+        )
 
         if (response?.is_member !== true) {
             return res.status(403).json({

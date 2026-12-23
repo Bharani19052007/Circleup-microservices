@@ -1,0 +1,114 @@
+syntax = "proto3";
+
+package circleup.location.v1;
+
+service LocationService {
+
+    rpc StopUserLocationSharing (StopUserLocationSharingRequest)
+        returns (StopUserLocationSharingResponse);
+
+    rpc GetGroupLiveLocations (GetGroupLiveLocationsRequest)
+        returns (GetGroupLiveLocationsResponse);
+
+    rpc GetGroupPins (GetGroupPinsRequest)
+        returns (GetGroupPinsResponse);
+
+    rpc DeleteGroupLocationData (DeleteGroupLocationDataRequest)
+        returns (DeleteGroupLocationDataResponse);
+
+    rpc StopMemberLocation (StopMemberLocationRequest)
+        returns (StopMemberLocationResponse);
+}
+
+// Auth Service ΓÇö Stop user location sharing
+
+enum StopScope {
+    STOP_SCOPE_UNSPECIFIED = 0;
+    CURRENT_SESSION = 1;
+    ALL_SESSIONS = 2;
+}
+
+enum StopReason {
+    STOP_REASON_UNSPECIFIED = 0;
+    LOGOUT = 1;
+    ACCOUNT_DELETION = 2;
+    ACCOUNT_SUSPENSION = 3;
+}
+
+message StopUserLocationSharingRequest {
+    string user_id = 1;
+    StopScope scope = 2;
+    StopReason reason = 3;
+    optional string session_id = 4;
+}
+
+message StopUserLocationSharingResponse {
+    bool success = 1;
+    string message = 2;
+    int32 stopped_count = 3;
+}
+
+// Get group live locations
+
+message GetGroupLiveLocationsRequest {
+    string group_id = 1;
+    string user_id = 2;
+}
+
+message LiveLocation {
+    string user_id = 1;
+    double latitude = 2;
+    double longitude = 3;
+    string updated_at = 4;
+    string expires_at = 5;
+}
+
+message GetGroupLiveLocationsResponse {
+    repeated LiveLocation locations = 1;
+}
+
+// Get group pins
+
+message GetGroupPinsRequest {
+    string group_id = 1;
+    string user_id = 2;
+}
+
+message LocationPin {
+    string id = 1;
+    string user_id = 2;
+    double latitude = 3;
+    double longitude = 4;
+    string label = 5;
+    string created_at = 6;
+}
+
+message GetGroupPinsResponse {
+    repeated LocationPin pins = 1;
+}
+
+// Delete group location data
+
+message DeleteGroupLocationDataRequest {
+    string group_id = 1;
+}
+
+message DeleteGroupLocationDataResponse {
+    bool success = 1;
+    string message = 2;
+    int32 deleted_live_locations_count = 3;
+    int32 deleted_pins_count = 4;
+}
+
+// Stop specific group member's location
+
+message StopMemberLocationRequest {
+    string group_id = 1;
+    string user_id = 2;
+}
+
+message StopMemberLocationResponse {
+    bool success = 1;
+    string message = 2;
+    int32 stopped_count = 3;
+}
