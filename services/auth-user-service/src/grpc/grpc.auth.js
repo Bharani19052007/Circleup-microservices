@@ -28,33 +28,50 @@ const verifyServiceKey = (receivedKey, expectedKey) => {
     return timingSafeEqual(receivedBuffer, expectedBuffer);
 };
 
-const authenticateGroupService = (call) => {
-    const serviceName = getMetadataValue(call, "x-service-name");
+const authenticateService = (call, serviceName, envKey) => {
+    const receivedServiceName = getMetadataValue(call, "x-service-name");
     const receivedKey = getMetadataValue(call, "x-service-key");
-    const expectedKey = process.env.GROUP_TO_AUTH_GRPC_KEY;
+    const expectedKey = process.env[envKey];
 
-    if (serviceName !== "group-service") {
+    if (receivedServiceName !== serviceName) {
         return false;
     }
 
     return verifyServiceKey(receivedKey, expectedKey);
 };
 
-const withGroupServiceAuth = (handler) => {
-    return (call, callback) => {
-        const authenticated = authenticateGroupService(call);
+const createServiceAuthMiddleware = (serviceName, envKey) => {
+    return (handler) => {
+        return (call, callback) => {
+            const authenticated = authenticateService(
+                call,
+                serviceName,
+                envKey
+            );
 
-        if (!authenticated) {
-            callback({
-                code: grpc.status.UNAUTHENTICATED,
-                message: "Invalid service credentials"
-            });
+            if (!authenticated) {
+                return callback({
+                    code: grpc.status.UNAUTHENTICATED,
+                    message: "Invalid service credentials"
+                });
+            }
 
-            return;
-        }
-
-        handler(call, callback);
+            handler(call, callback);
+        };
     };
 };
 
-export { withGroupServiceAuth };
+const withGroupServiceAuth = createServiceAuthMiddleware(
+    "group-service",
+    "GROUP_TO_AUTH_GRPC_KEY"
+);
+
+const withMediaServiceAuth = createServiceAuthMiddleware(
+    "media-service",
+    "MEDIA_TO_AUTH_GRPC_KEY"
+);
+
+export {
+    withGroupServiceAuth,
+    withMediaServiceAuth
+};
