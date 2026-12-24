@@ -4,3 +4,5 @@ node_modules/
 !.env.example
 dist/
 build/
+services/auth-user-service/certs/*.key
+services/auth-user-service/certs/*.csr

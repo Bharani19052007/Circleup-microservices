@@ -1,0 +1,292 @@
+import grpc from "@grpc/grpc-js";
+import protoLoader from "@grpc/proto-loader";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import dotenv from "dotenv";
+import { AppError, isValidUuid } from "../../utils/errors.js";
+
+dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PROTO_PATH = path.join(__dirname, "location.proto");
+
+const packageDefinition = protoLoader.loadSync(PROTO_PATH, {
+    keepCase: true,
+    longs: String,
+    enums: String,
+    defaults: true,
+    oneofs: true
+});
+
+const protoDescriptor = grpc.loadPackageDefinition(packageDefinition);
+const locationPackage = protoDescriptor.circleup.location.v1;
+
+const ALLOWED_STOP_REASONS = new Set([
+    "ACCOUNT_DELETION",
+    "ACCOUNT_SUSPENSION"
+]);
+
+const RETRYABLE_GRPC_CODES = new Set([
+    grpc.status.UNAVAILABLE,
+    grpc.status.DEADLINE_EXCEEDED
+]);
+
+const DEFAULT_DEADLINE_MS = 5000;
+const DEFAULT_MAX_ATTEMPTS = 3;
+const RETRY_BASE_DELAY_MS = 150;
+
+let cachedClient = null;
+let cachedSignature = null;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const getDeadlineMs = (overrideMs) => {
+    const raw = overrideMs ?? process.env.LOCATION_SERVICE_DEADLINE_MS ?? DEFAULT_DEADLINE_MS;
+    const parsed = Number(raw);
+
+    if (!Number.isInteger(parsed) || parsed < 500 || parsed > 30000) {
+        return DEFAULT_DEADLINE_MS;
+    }
+
+    return parsed;
+};
+
+const ALLOWED_TLS_OVERRIDE_ENVS = new Set(["development", "test"]);
+
+const getLocationClient = () => {
+    const host = process.env.LOCATION_SERVICE_HOST?.trim();
+    const port = process.env.LOCATION_SERVICE_PORT?.trim();
+    const caPathRaw = process.env.LOCATION_SERVICE_CA_PATH?.trim();
+    const tlsServerName = process.env.LOCATION_SERVICE_TLS_SERVER_NAME?.trim() || "";
+    const nodeEnv = (process.env.NODE_ENV || "").trim().toLowerCase();
+
+    if (tlsServerName && !ALLOWED_TLS_OVERRIDE_ENVS.has(nodeEnv)) {
+        throw new AppError(
+            500,
+            "LOCATION_CONFIG_ERROR",
+            "TLS hostname override is not permitted outside development or test environments"
+        );
+    }
+
+    if (!host || !port) {
+        throw new AppError(
+            500,
+            "LOCATION_CONFIG_ERROR",
+            "Location service host or port is not configured"
+        );
+    }
+
+    const parsedPort = Number(port);
+    if (!Number.isInteger(parsedPort) || parsedPort < 1 || parsedPort > 65535) {
+        throw new AppError(
+            500,
+            "LOCATION_CONFIG_ERROR",
+            "Invalid Location service port configuration"
+        );
+    }
+
+    if (!caPathRaw) {
+        throw new AppError(
+            500,
+            "LOCATION_CONFIG_ERROR",
+            "Location service CA certificate path is not configured"
+        );
+    }
+
+    const resolvedCaPath = path.isAbsolute(caPathRaw)
+        ? caPathRaw
+        : path.resolve(__dirname, "../../../", caPathRaw);
+
+    if (!fs.existsSync(resolvedCaPath)) {
+        throw new AppError(
+            500,
+            "LOCATION_CONFIG_ERROR",
+            "Location service CA certificate file not found"
+        );
+    }
+
+    const address = `${host}:${parsedPort}`;
+    const signature = `${address}|${resolvedCaPath}|${tlsServerName}`;
+
+    if (cachedClient && cachedSignature === signature) {
+        return cachedClient;
+    }
+
+    if (cachedClient) {
+        cachedClient.close();
+    }
+
+    const caCertificate = fs.readFileSync(resolvedCaPath);
+    const credentials = grpc.credentials.createSsl(caCertificate);
+    const clientOptions = tlsServerName
+        ? {
+            "grpc.ssl_target_name_override": tlsServerName,
+            "grpc.default_authority": tlsServerName
+        }
+        : undefined;
+
+    cachedClient = new locationPackage.LocationService(
+        address,
+        credentials,
+        clientOptions
+    );
+    cachedSignature = signature;
+
+    return cachedClient;
+};
+
+const mapGrpcErrorToAppError = (error) => {
+    if (error instanceof AppError) {
+        return error;
+    }
+
+    switch (error?.code) {
+        case grpc.status.UNAVAILABLE:
+            return new AppError(
+                503,
+                "LOCATION_UNAVAILABLE",
+                "Location service is currently unavailable",
+                { retryable: true, grpcCode: error.code }
+            );
+        case grpc.status.DEADLINE_EXCEEDED:
+            return new AppError(
+                504,
+                "LOCATION_TIMEOUT",
+                "Location service request timed out",
+                { retryable: true, grpcCode: error.code }
+            );
+        case grpc.status.UNAUTHENTICATED:
+        case grpc.status.PERMISSION_DENIED:
+            return new AppError(
+                502,
+                "LOCATION_AUTH_ERROR",
+                "Location service authentication failed",
+                { retryable: false, grpcCode: error.code }
+            );
+        case grpc.status.INVALID_ARGUMENT:
+            return new AppError(
+                400,
+                "INVALID_USER_ID",
+                "Location service rejected the request arguments",
+                { retryable: false, grpcCode: error.code }
+            );
+        default:
+            return new AppError(
+                502,
+                "LOCATION_CLEANUP_FAILED",
+                "Location service cleanup failed",
+                { retryable: false, grpcCode: error?.code ?? null }
+            );
+    }
+};
+
+const invokeStopLocationSharingOnce = (client, request, serviceSecret, deadlineMs) => {
+    return new Promise((resolve, reject) => {
+        const metadata = new grpc.Metadata();
+        metadata.set("x-service-name", "auth-user-service");
+        metadata.set("x-service-key", serviceSecret);
+
+        const deadline = new Date(Date.now() + deadlineMs);
+
+        client.StopUserLocationSharing(
+            request,
+            metadata,
+            { deadline },
+            (error, response) => {
+                if (error) {
+                    return reject(error);
+                }
+
+                resolve(response);
+            }
+        );
+    });
+};
+
+/**
+ * Stop all active location-sharing sessions for a user via Location Service gRPC.
+ */
+const stopUserLocationSharing = async (userId, reason, options = {}) => {
+    if (!isValidUuid(userId)) {
+        throw new AppError(400, "INVALID_USER_ID", "Invalid target user ID");
+    }
+
+    if (!ALLOWED_STOP_REASONS.has(reason)) {
+        throw new AppError(
+            400,
+            "INVALID_STOP_REASON",
+            "Unsupported location cleanup reason"
+        );
+    }
+
+    const serviceSecret = process.env.AUTH_SERVICE_SECRET?.trim();
+    if (!serviceSecret) {
+        throw new AppError(
+            500,
+            "LOCATION_CONFIG_ERROR",
+            "Location service credentials are not configured"
+        );
+    }
+
+    const client = getLocationClient();
+    const deadlineMs = getDeadlineMs(options.deadlineMs);
+    const maxAttempts = Number.isInteger(options.maxAttempts) && options.maxAttempts >= 1
+        ? options.maxAttempts
+        : DEFAULT_MAX_ATTEMPTS;
+
+    const request = {
+        user_id: userId.trim(),
+        scope: "ALL_SESSIONS",
+        reason
+    };
+
+    let lastError = null;
+
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        try {
+            const response = await invokeStopLocationSharingOnce(
+                client,
+                request,
+                serviceSecret,
+                deadlineMs
+            );
+
+            if (!response || response.success !== true) {
+                throw new AppError(
+                    502,
+                    "LOCATION_CLEANUP_FAILED",
+                    response?.message || "Location service did not confirm cleanup",
+                    { retryable: true }
+                );
+            }
+
+            return response;
+        } catch (error) {
+            lastError = error;
+
+            const shouldRetry =
+                attempt < maxAttempts && RETRYABLE_GRPC_CODES.has(error?.code);
+
+            if (!shouldRetry) {
+                throw mapGrpcErrorToAppError(error);
+            }
+
+            await sleep(RETRY_BASE_DELAY_MS * attempt);
+        }
+    }
+
+    throw mapGrpcErrorToAppError(lastError);
+};
+
+const closeLocationClient = () => {
+    if (cachedClient) {
+        cachedClient.close();
+        cachedClient = null;
+        cachedSignature = null;
+    }
+};
+
+export { stopUserLocationSharing, closeLocationClient };

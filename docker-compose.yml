@@ -6,7 +6,7 @@ services:
       context: ./services/auth-user-service
       dockerfile: Dockerfile
     ports:
-      - "127.0.0.1:5001:5001"
+      - "100.89.84.72:5001:5001"
     env_file:
       - ./services/auth-user-service/.env
     environment:
@@ -16,6 +16,13 @@ services:
     restart: unless-stopped
     networks:
       - circleup-network
+    volumes:
+      - type: bind
+        source: ./services/auth-user-service/certs/circleup-ca.pem
+        target: /app/certs/circleup-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
 
   group-service:
     build:

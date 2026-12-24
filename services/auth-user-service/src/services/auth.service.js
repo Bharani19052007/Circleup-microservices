@@ -1,5 +1,9 @@
 import supabase, { supabaseAuth } from "../config/supabase.js";
 import { createClient } from "@supabase/supabase-js";
+import { stopUserLocationSharing } from "../grpc/client/location.client.js";
+import { AppError, isValidUuid } from "../utils/errors.js";
+
+const PERMANENT_SUSPENSION_BAN_DURATION = "876000h";
 const registerUser = async (email,password)=>{
     const {data,error} = await supabaseAuth.auth.signUp({
         email:email,
@@ -16,7 +20,24 @@ const loginUser = async (email,password)=>{
         password:password
     });
     if(error){
+        if (error.code === "user_banned") {
+            throw new AppError(403, "ACCOUNT_SUSPENDED", "Account is suspended");
+        }
         throw error;
+    }
+    if (data?.user?.id) {
+        const { data: profile, error: profileError } = await supabase
+            .from("profiles")
+            .select("status")
+            .eq("id", data.user.id)
+            .maybeSingle();
+
+        if (profileError) {
+            throw profileError;
+        }
+        if (profile?.status === "suspended") {
+            throw new AppError(403, "ACCOUNT_SUSPENDED", "Account is suspended");
+        }
     }
     return data;
 }
@@ -27,8 +48,24 @@ const getUserProfile=async (userId)=>{
     }
     return data;
 }
+const ALLOWED_PROFILE_UPDATE_FIELDS = [
+    "full_name",
+    "username",
+    "bio",
+    "avatar_url"
+];
+
 const updateProfile = async (userId,profileData)=>{
-    const {data,error} = await supabase.from("profiles").update(profileData).eq("id",userId).select().single();
+    const sanitizedData = {};
+    for (const field of ALLOWED_PROFILE_UPDATE_FIELDS) {
+        if (profileData && Object.prototype.hasOwnProperty.call(profileData, field)) {
+            sanitizedData[field] = profileData[field];
+        }
+    }
+    if (Object.keys(sanitizedData).length === 0) {
+        throw new AppError(400, "NO_VALID_PROFILE_FIELDS", "No valid profile fields provided for update");
+    }
+    const {data,error} = await supabase.from("profiles").update(sanitizedData).eq("id",userId).select().single();
     if(error){
         throw error;
     }
@@ -52,7 +89,24 @@ const refreshUserSession = async (refreshToken)=>{
         refresh_token:refreshToken
     })
     if(error){
+        if (error.code === "user_banned") {
+            throw new AppError(403, "ACCOUNT_SUSPENDED", "Account is suspended");
+        }
         throw error;
+    }
+    if (data?.user?.id) {
+        const { data: profile, error: profileError } = await supabase
+            .from("profiles")
+            .select("status")
+            .eq("id", data.user.id)
+            .maybeSingle();
+
+        if (profileError) {
+            throw profileError;
+        }
+        if (profile?.status === "suspended") {
+            throw new AppError(403, "ACCOUNT_SUSPENDED", "Account is suspended");
+        }
     }
     return data;
 }
@@ -147,6 +201,383 @@ const getUsersByIds = async (userIds) => {
 
     return data;
 };
+const isMissingRpcError = (error) => {
+    return error?.code === "PGRST202" || error?.code === "42883";
+};
+
+const isLastAdminLockoutError = (error) => {
+    return (
+        error?.message?.includes("LAST_ADMIN_LOCKOUT") ||
+        error?.details?.includes("LAST_ADMIN_LOCKOUT") ||
+        error?.hint?.includes("LAST_ADMIN_LOCKOUT")
+    );
+};
+
+const getTargetAccountOrThrow = async (userId, dbClient = supabase) => {
+    if (!isValidUuid(userId)) {
+        throw new AppError(400, "INVALID_USER_ID", "Invalid target user ID");
+    }
+
+    const normalizedUserId = userId.trim();
+
+    const [profileResult, authResult] = await Promise.all([
+        dbClient
+            .from("profiles")
+            .select("id, role, status, suspended_at")
+            .eq("id", normalizedUserId)
+            .maybeSingle(),
+        dbClient.auth.admin.getUserById(normalizedUserId)
+    ]);
+
+    if (profileResult.error) {
+        throw new AppError(
+            500,
+            "PROFILE_LOOKUP_FAILED",
+            "Failed to inspect target account profile"
+        );
+    }
+
+    const authUserNotFound =
+        authResult.error?.status === 404 ||
+        authResult.error?.code === "user_not_found";
+
+    if (authResult.error && !authUserNotFound) {
+        throw new AppError(
+            502,
+            "AUTH_LOOKUP_FAILED",
+            "Failed to inspect target authentication record"
+        );
+    }
+
+    if (!profileResult.data || !authResult.data?.user) {
+        throw new AppError(404, "USER_NOT_FOUND", "Target user not found");
+    }
+
+    return {
+        userId: normalizedUserId,
+        profile: profileResult.data,
+        authUser: authResult.data.user
+    };
+};
+
+const assertNotLastActiveAdmin = async (dbClient, targetUserId, profile) => {
+    if (typeof dbClient.rpc === "function") {
+        const { error: rpcError } = await dbClient.rpc(
+            "assert_admin_action_allowed",
+            { p_target_user_id: targetUserId }
+        );
+
+        if (!rpcError) {
+            return;
+        }
+
+        if (isLastAdminLockoutError(rpcError)) {
+            throw new AppError(
+                409,
+                "LAST_ADMIN_LOCKOUT",
+                "Cannot suspend or delete the last active administrator account"
+            );
+        }
+
+        if (!isMissingRpcError(rpcError)) {
+            throw new AppError(
+                500,
+                "ADMIN_GUARD_FAILED",
+                "Failed to verify administrator lockout protection"
+            );
+        }
+
+        console.warn(
+            "Transactional RPC assert_admin_action_allowed not installed; apply migration 002_last_admin_protection.sql."
+        );
+    }
+
+    if (profile.role === "admin" && profile.status === "active") {
+        const { count, error: countError } = await dbClient
+            .from("profiles")
+            .select("id", { count: "exact", head: true })
+            .eq("role", "admin")
+            .eq("status", "active")
+            .neq("id", targetUserId);
+
+        if (countError) {
+            throw new AppError(
+                500,
+                "ADMIN_GUARD_FAILED",
+                "Failed to verify active administrator count"
+            );
+        }
+
+        if (!count || count < 1) {
+            throw new AppError(
+                409,
+                "LAST_ADMIN_LOCKOUT",
+                "Cannot suspend or delete the last active administrator account"
+            );
+        }
+    }
+};
+
+const deleteAccount = async (userId, deps = {}) => {
+    const dbClient = deps.dbClient ?? supabase;
+    const stopLocationSharing = deps.stopLocationSharing ?? stopUserLocationSharing;
+
+    const { userId: targetUserId, profile } = await getTargetAccountOrThrow(
+        userId,
+        dbClient
+    );
+
+    await assertNotLastActiveAdmin(dbClient, targetUserId, profile);
+
+    const locationCleanup = await stopLocationSharing(
+        targetUserId,
+        "ACCOUNT_DELETION"
+    );
+
+    const { error: deleteError } = await dbClient.auth.admin.deleteUser(targetUserId);
+    if (deleteError) {
+        if (isLastAdminLockoutError(deleteError)) {
+            throw new AppError(
+                409,
+                "LAST_ADMIN_LOCKOUT",
+                "Cannot delete the last active administrator account"
+            );
+        }
+
+        // GoTrue masks Postgres trigger errors as "Database error deleting user" (500).
+        // Re-check the DB admin guard to distinguish a concurrent last-admin trigger block.
+        await assertNotLastActiveAdmin(dbClient, targetUserId, profile);
+
+        throw new AppError(
+            502,
+            "ACCOUNT_DELETE_FAILED",
+            "Location sharing was stopped, but account deletion failed. Retry deletion to complete cleanup.",
+            { retryable: true, locationCleanupCompleted: true }
+        );
+    }
+
+    const { data: remainingProfile, error: verifyError } = await dbClient
+        .from("profiles")
+        .select("id")
+        .eq("id", targetUserId)
+        .maybeSingle();
+
+    if (verifyError || remainingProfile) {
+        throw new AppError(
+            500,
+            "PROFILE_CASCADE_INCOMPLETE",
+            "Authentication account deleted, but profile cleanup verification failed.",
+            { retryable: false }
+        );
+    }
+
+    return {
+        userId: targetUserId,
+        deleted: true,
+        profileDeleted: true,
+        locationCleanup
+    };
+};
+
+const suspendProfileRecord = async (dbClient, targetUserId, profile, suspendedAt) => {
+    if (typeof dbClient.rpc === "function") {
+        const { data: rpcData, error: rpcError } = await dbClient.rpc(
+            "suspend_profile_guarded",
+            {
+                p_target_user_id: targetUserId,
+                p_suspended_at: suspendedAt
+            }
+        );
+
+        if (!rpcError && rpcData) {
+            return rpcData;
+        }
+
+        if (isLastAdminLockoutError(rpcError)) {
+            throw new AppError(
+                409,
+                "LAST_ADMIN_LOCKOUT",
+                "Cannot suspend the last active administrator account"
+            );
+        }
+
+        if (rpcError && !isMissingRpcError(rpcError)) {
+            throw new AppError(
+                500,
+                "PROFILE_SUSPEND_FAILED",
+                "Location sharing was stopped, but updating suspension status failed. Retry suspension to complete.",
+                { retryable: true, locationCleanupCompleted: true }
+            );
+        }
+    }
+
+    const { data: updatedProfile, error: profileUpdateError } = await dbClient
+        .from("profiles")
+        .update({
+            status: "suspended",
+            suspended_at: suspendedAt
+        })
+        .eq("id", targetUserId)
+        .select("id, status, suspended_at")
+        .single();
+
+    if (profileUpdateError) {
+        if (isLastAdminLockoutError(profileUpdateError)) {
+            throw new AppError(
+                409,
+                "LAST_ADMIN_LOCKOUT",
+                "Cannot suspend the last active administrator account"
+            );
+        }
+    }
+
+    if (profileUpdateError || !updatedProfile) {
+        throw new AppError(
+            500,
+            "PROFILE_SUSPEND_FAILED",
+            "Location sharing was stopped, but updating suspension status failed. Retry suspension to complete.",
+            { retryable: true, locationCleanupCompleted: true }
+        );
+    }
+
+    return updatedProfile;
+};
+
+const suspendAccount = async (userId, deps = {}) => {
+    const dbClient = deps.dbClient ?? supabase;
+    const stopLocationSharing = deps.stopLocationSharing ?? stopUserLocationSharing;
+
+    const { userId: targetUserId, profile } = await getTargetAccountOrThrow(
+        userId,
+        dbClient
+    );
+
+    await assertNotLastActiveAdmin(dbClient, targetUserId, profile);
+
+    const locationCleanup = await stopLocationSharing(
+        targetUserId,
+        "ACCOUNT_SUSPENSION"
+    );
+
+    const suspendedAt =
+        profile.status === "suspended" && profile.suspended_at
+            ? profile.suspended_at
+            : new Date().toISOString();
+
+    const updatedProfile = await suspendProfileRecord(
+        dbClient,
+        targetUserId,
+        profile,
+        suspendedAt
+    );
+
+    const { error: banError } = await dbClient.auth.admin.updateUserById(
+        targetUserId,
+        { ban_duration: PERMANENT_SUSPENSION_BAN_DURATION }
+    );
+
+    if (banError) {
+        const { error: rollbackError } = await dbClient
+            .from("profiles")
+            .update({
+                status: profile.status,
+                suspended_at: profile.suspended_at ?? null
+            })
+            .eq("id", targetUserId);
+
+        if (rollbackError) {
+            throw new AppError(
+                500,
+                "SUSPEND_PARTIAL_FAILURE",
+                "Account suspension partially failed during Auth ban and rollback failed. Retry suspension to reconcile state.",
+                { retryable: true, rolledBack: false }
+            );
+        }
+
+        throw new AppError(
+            502,
+            "AUTH_BAN_FAILED",
+            "Failed to apply authentication ban; profile status was rolled back. Retry suspension.",
+            { retryable: true, rolledBack: true }
+        );
+    }
+
+    return {
+        userId: targetUserId,
+        status: updatedProfile.status,
+        suspendedAt: updatedProfile.suspended_at,
+        authBanned: true,
+        locationCleanup
+    };
+};
+
+const reactivateAccount = async (userId, deps = {}) => {
+    const dbClient = deps.dbClient ?? supabase;
+
+    const { userId: targetUserId, profile, authUser } = await getTargetAccountOrThrow(
+        userId,
+        dbClient
+    );
+
+    const { error: unbanError } = await dbClient.auth.admin.updateUserById(
+        targetUserId,
+        { ban_duration: "none" }
+    );
+
+    if (unbanError) {
+        throw new AppError(
+            502,
+            "AUTH_UNBAN_FAILED",
+            "Failed to remove authentication ban. Retry reactivation.",
+            { retryable: true }
+        );
+    }
+
+    const { data: updatedProfile, error: profileUpdateError } = await dbClient
+        .from("profiles")
+        .update({
+            status: "active",
+            suspended_at: null
+        })
+        .eq("id", targetUserId)
+        .select("id, status, suspended_at")
+        .single();
+
+    if (profileUpdateError || !updatedProfile) {
+        const wasBanned =
+            profile.status === "suspended" || Boolean(authUser.banned_until);
+
+        if (wasBanned) {
+            const { error: rollbackError } = await dbClient.auth.admin.updateUserById(
+                targetUserId,
+                { ban_duration: PERMANENT_SUSPENSION_BAN_DURATION }
+            );
+
+            if (rollbackError) {
+                throw new AppError(
+                    500,
+                    "REACTIVATE_PARTIAL_FAILURE",
+                    "Account reactivation partially failed and ban rollback failed. Retry reactivation to reconcile state.",
+                    { retryable: true, rolledBack: false }
+                );
+            }
+        }
+
+        throw new AppError(
+            500,
+            "PROFILE_REACTIVATE_FAILED",
+            "Failed to restore profile status; authentication ban was preserved. Retry reactivation.",
+            { retryable: true, rolledBack: true }
+        );
+    }
+
+    return {
+        userId: targetUserId,
+        status: updatedProfile.status,
+        suspendedAt: updatedProfile.suspended_at,
+        authBanned: false
+    };
+};
 export {
     registerUser,
     loginUser,
@@ -158,5 +589,8 @@ export {
     changePassword,
     sendPasswordResetEmail,
     resetUserPassword,
-    getUsersByIds
+    getUsersByIds,
+    deleteAccount,
+    suspendAccount,
+    reactivateAccount
 };

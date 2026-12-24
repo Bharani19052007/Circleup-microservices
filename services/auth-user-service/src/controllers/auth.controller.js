@@ -8,8 +8,12 @@ import {
     refreshUserSession,
     changePassword,
     sendPasswordResetEmail,
-    resetUserPassword
+    resetUserPassword,
+    deleteAccount,
+    suspendAccount,
+    reactivateAccount
 } from "../services/auth.service.js";
+import { AppError } from "../utils/errors.js";
 
 const register = async (req, res) => {
     try {
@@ -37,6 +41,12 @@ const login = async (req, res) => {
             data
         });
     } catch (error) {
+        if (error instanceof AppError) {
+            return res.status(error.statusCode).json({
+                success: false,
+                message: error.message
+            });
+        }
         return res.status(500).json({
             success: false,
             message: "Internal server error"
@@ -60,6 +70,24 @@ const getUserProfileController = async (req, res) => {
     });
 }
 };
+const handleAccountActionError = (res, label, error, fallbackMessage) => {
+    console.error(`${label}:`, error?.code || error?.message);
+
+    if (error instanceof AppError) {
+        return res.status(error.statusCode).json({
+            success: false,
+            code: error.code,
+            message: error.message,
+            ...(error.details ? { details: error.details } : {})
+        });
+    }
+
+    return res.status(500).json({
+        success: false,
+        message: fallbackMessage
+    });
+};
+
 const updateProfileController = async (req, res) => {
     try {
         const userId = req.user.id;
@@ -71,12 +99,7 @@ const updateProfileController = async (req, res) => {
             data
         });
     } catch(error) {
-    console.error("Update Profile Error:", error);
-
-    return res.status(500).json({
-        success: false,
-        message: "Internal server error"
-    });
+    return handleAccountActionError(res, "Update Profile Error", error, "Internal server error");
 }
     
 };
@@ -111,6 +134,12 @@ const refreshTokenController = async (req, res) => {
             data
         });
     } catch (error) {
+        if (error instanceof AppError) {
+            return res.status(error.statusCode).json({
+                success: false,
+                message: error.message
+            });
+        }
         if (error.code === "validation_failed") {
             return res.status(401).json({
                 success: false,
@@ -225,6 +254,51 @@ const resetPasswordController = async (req, res) => {
         });
     }
 };
+const deleteAccountController = async (req, res) => {
+    try {
+        const userId = req.targetUserId;
+        const result = await deleteAccount(userId);
+
+        return res.status(200).json({
+            success: true,
+            message: "Account deleted successfully",
+            data: result
+        });
+    } catch (error) {
+        return handleAccountActionError(res, "Account Deletion Error", error, "Account deletion failed");
+    }
+};
+
+const suspendAccountController = async (req, res) => {
+    try {
+        const userId = req.targetUserId;
+        const result = await suspendAccount(userId);
+
+        return res.status(200).json({
+            success: true,
+            message: "Account suspended successfully",
+            data: result
+        });
+    } catch (error) {
+        return handleAccountActionError(res, "Account Suspension Error", error, "Account suspension failed");
+    }
+};
+
+const reactivateAccountController = async (req, res) => {
+    try {
+        const userId = req.targetUserId;
+        const result = await reactivateAccount(userId);
+
+        return res.status(200).json({
+            success: true,
+            message: "Account reactivated successfully",
+            data: result
+        });
+    } catch (error) {
+        return handleAccountActionError(res, "Account Reactivation Error", error, "Account reactivation failed");
+    }
+};
+
 export {
     register,
     login,
@@ -234,5 +308,8 @@ export {
     refreshTokenController,
     changePasswordController,
     forgotPasswordController,
-    resetPasswordController
+    resetPasswordController,
+    deleteAccountController,
+    suspendAccountController,
+    reactivateAccountController
 };
