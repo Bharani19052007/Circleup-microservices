@@ -3,6 +3,7 @@ import grpc from '@grpc/grpc-js'
 import protoLoader from '@grpc/proto-loader'
 import { fileURLToPath } from 'node:url'
 import { readFileSync } from 'node:fs'
+import { validateServiceKey } from './service-auth.js'
 
 const PROTO_PATH = fileURLToPath(
     new URL('../proto/group.proto', import.meta.url)
@@ -57,9 +58,11 @@ export const checkMembership = async (groupId, userId, token) => {
     const serviceName = process.env.GRPC_SERVICE_NAME
     const serviceKey = process.env.LOCATION_SERVICE_GRPC_KEY
 
-    if (!serviceName || !serviceKey) {
-        throw new Error('Service credentials are missing')
+    if (serviceName !== 'location-service') {
+        throw new Error('GRPC_SERVICE_NAME must be location-service')
     }
+
+    validateServiceKey(serviceKey, 'LOCATION_SERVICE_GRPC_KEY')
 
     if (!token || !userId || !groupId) {
         throw new Error('Membership request details are missing')
