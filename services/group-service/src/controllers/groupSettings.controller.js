@@ -10,7 +10,7 @@ function handle(operation, message) {
             if (error instanceof service.SettingsError) {
                 return res.status(error.statusCode).json({ success: false, message: error.message });
             }
-            console.error("Group settings operation failed", operation.name, error.code);
+            console.error("Group settings operation failed", operation.name, error?.code);
             return res.status(500).json({ success: false, message: "Internal server error" });
         }
     };

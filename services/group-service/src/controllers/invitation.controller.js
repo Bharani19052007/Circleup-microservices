@@ -34,16 +34,18 @@ export async function createInvitation(req, res) {
 
     } catch (error) {
 
-        console.error(
-            "Create invitation error:",
-            error.message
-        );
-
         // 6. Determine HTTP status code
         const statusCode =
-    [400, 401, 403, 404, 409].includes(error.statusCode)
+    [400, 401, 403, 404, 409].includes(error?.statusCode)
         ? error.statusCode
         : 500;
+
+        if (statusCode === 500) {
+            console.error("Create invitation failed", {
+                name: error?.name,
+                code: error?.code
+            });
+        }
 
         // 7. Return error response
         return res.status(statusCode).json({
@@ -76,15 +78,16 @@ export async function getMyInvitations(req, res) {
 
     } catch (error) {
 
-        // 4. Log error in server terminal
-        console.error(
-            "Get my invitations error:",
-            error.message
-        );
-
         // 5. Determine HTTP status code
         const statusCode =
-            error.statusCode === 401 ? 401 : 500;
+            error?.statusCode === 401 ? 401 : 500;
+
+        if (statusCode === 500) {
+            console.error("Get my invitations failed", {
+                name: error?.name,
+                code: error?.code
+            });
+        }
 
         // 6. Return error response
         return res.status(statusCode).json({
@@ -122,21 +125,22 @@ export async function acceptInvitation(req, res) {
 
     } catch (error) {
 
-        // 5. Log server-side error
-        console.error(
-            "Accept invitation error:",
-            error.message
-        );
-
         // 6. Determine HTTP status code
         const allowedStatusCodes = [
             400, 401, 403, 404, 409, 410
         ];
 
         const statusCode =
-            allowedStatusCodes.includes(error.statusCode)
+            allowedStatusCodes.includes(error?.statusCode)
                 ? error.statusCode
                 : 500;
+
+        if (statusCode === 500) {
+            console.error("Accept invitation failed", {
+                name: error?.name,
+                code: error?.code
+            });
+        }
 
         // 7. Return error response
         return res.status(statusCode).json({
@@ -173,21 +177,22 @@ export async function declineInvitation(req, res) {
 
     } catch (error) {
 
-        // 5. Log server-side error
-        console.error(
-            "Decline invitation error:",
-            error.message
-        );
-
         // 6. Determine HTTP status code
         const allowedStatusCodes = [
             400, 401, 403, 404, 409, 410
         ];
 
         const statusCode =
-            allowedStatusCodes.includes(error.statusCode)
+            allowedStatusCodes.includes(error?.statusCode)
                 ? error.statusCode
                 : 500;
+
+        if (statusCode === 500) {
+            console.error("Decline invitation failed", {
+                name: error?.name,
+                code: error?.code
+            });
+        }
 
         // 7. Return error response
         return res.status(statusCode).json({

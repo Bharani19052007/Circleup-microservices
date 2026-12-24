@@ -6,6 +6,7 @@ import dotenv from "dotenv";
 import healthRoutes from "./routes/health.routes.js";
 import groupRoutes from "./routes/group.routes.js";
 import invitationRoutes from "./routes/invitation.routes.js";
+import errorHandler from "./middleware/error.middleware.js";
 
 dotenv.config();
 
@@ -45,5 +46,8 @@ app.use((req, res) => {
         message: "Endpoint not found"
     });
 });
+
+// Centralized REST error handler
+app.use(errorHandler);
 
 export default app;
