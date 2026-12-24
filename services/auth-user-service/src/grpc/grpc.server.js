@@ -6,10 +6,20 @@ import { fileURLToPath } from "node:url";
 
 import {
     getUserProfileHandler,
-    getUsersByIdsHandler
+    getUsersByIdsHandler,
+    getUserDetailsHandler,
+    checkUserStatusHandler
 } from "./handlers/auth.handler.js";
 
-import { withGroupServiceAuth } from "./grpc.auth.js";
+import {
+    withGroupServiceAuth,
+    withMediaServiceAuth
+} from "./grpc.auth.js";
+
+import {
+    isValidHex64Key,
+    assertDistinctServiceKeys
+} from "../utils/errors.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,32 +37,52 @@ const packageDefinition = protoLoader.loadSync(PROTO_PATH, {
 const protoDescriptor = grpc.loadPackageDefinition(packageDefinition);
 const authPackage = protoDescriptor.circleup.auth.v1;
 
-const grpcServer = new grpc.Server();
+const createAuthGrpcServer = (handlersOverride = null) => {
+    const server = new grpc.Server();
+    const handlers = handlersOverride ?? {
+        GetUserProfile: withGroupServiceAuth(getUserProfileHandler),
+        GetUsersByIds: withGroupServiceAuth(getUsersByIdsHandler),
+        GetUserDetails: withMediaServiceAuth(getUserDetailsHandler),
+        CheckUserStatus: withMediaServiceAuth(checkUserStatusHandler)
+    };
 
-grpcServer.addService(authPackage.AuthService.service, {
-    GetUserProfile: withGroupServiceAuth(getUserProfileHandler),
-    GetUsersByIds: withGroupServiceAuth(getUsersByIdsHandler)
-});
+    server.addService(authPackage.AuthService.service, handlers);
+    return server;
+};
 
-const startGrpcServer = () => {
-    const GRPC_HOST = process.env.GRPC_HOST || "0.0.0.0";
-    const GRPC_PORT = Number(process.env.GRPC_PORT || 50051);
+const grpcServer = createAuthGrpcServer();
 
-    const CERT_PATH = process.env.GRPC_TLS_CERT_PATH ||
+const validateGrpcServerConfig = (env = process.env) => {
+    const GRPC_HOST = env.GRPC_HOST || "0.0.0.0";
+    const GRPC_PORT = Number(env.GRPC_PORT ?? 50051);
+
+    const CERT_PATH = env.GRPC_TLS_CERT_PATH ||
         path.resolve(__dirname, "../../certs/auth.crt");
 
-    const KEY_PATH = process.env.GRPC_TLS_KEY_PATH ||
+    const KEY_PATH = env.GRPC_TLS_KEY_PATH ||
         path.resolve(__dirname, "../../certs/auth-service.key");
 
-    const groupKey = process.env.GROUP_TO_AUTH_GRPC_KEY;
+    const groupKey = env.GROUP_TO_AUTH_GRPC_KEY;
+    const mediaKey = env.MEDIA_TO_AUTH_GRPC_KEY;
 
     if (!Number.isInteger(GRPC_PORT) || GRPC_PORT < 1 || GRPC_PORT > 65535) {
         throw new Error("Invalid GRPC_PORT configuration");
     }
 
-    if (!/^[a-fA-F0-9]{64}$/.test(groupKey ?? "")) {
+    if (!isValidHex64Key(groupKey)) {
         throw new Error("Invalid GROUP_TO_AUTH_GRPC_KEY configuration");
     }
+
+    if (!isValidHex64Key(mediaKey)) {
+        throw new Error("Invalid MEDIA_TO_AUTH_GRPC_KEY configuration");
+    }
+
+    assertDistinctServiceKeys([
+        ["GROUP_TO_AUTH_GRPC_KEY", groupKey],
+        ["MEDIA_TO_AUTH_GRPC_KEY", mediaKey],
+        ["AUTH_SERVICE_SECRET", env.AUTH_SERVICE_SECRET],
+        ["AUTH_TO_GROUP_GRPC_KEY", env.AUTH_TO_GROUP_GRPC_KEY]
+    ]);
 
     if (!fs.existsSync(CERT_PATH)) {
         throw new Error(`TLS certificate not found: ${CERT_PATH}`);
@@ -61,6 +91,24 @@ const startGrpcServer = () => {
     if (!fs.existsSync(KEY_PATH)) {
         throw new Error(`TLS private key not found: ${KEY_PATH}`);
     }
+
+    return {
+        GRPC_HOST,
+        GRPC_PORT,
+        CERT_PATH,
+        KEY_PATH
+    };
+};
+
+const startGrpcServer = async (options = {}) => {
+    const targetServer = options.server ?? grpcServer;
+    const env = options.env ?? process.env;
+    const {
+        GRPC_HOST,
+        GRPC_PORT,
+        CERT_PATH,
+        KEY_PATH
+    } = validateGrpcServerConfig(env);
 
     const certificate = fs.readFileSync(CERT_PATH);
     const privateKey = fs.readFileSync(KEY_PATH);
@@ -76,22 +124,40 @@ const startGrpcServer = () => {
         false
     );
 
-    grpcServer.bindAsync(
-        `${GRPC_HOST}:${GRPC_PORT}`,
-        credentials,
-        (error, boundPort) => {
-            if (error) {
-                console.error("Failed to start Auth gRPC server:", error);
-                return;
+    const boundPort = await new Promise((resolve, reject) => {
+        targetServer.bindAsync(
+            `${GRPC_HOST}:${GRPC_PORT}`,
+            credentials,
+            (error, port) => {
+                if (error) {
+                    return reject(error);
+                }
+
+                resolve(port);
             }
+        );
+    });
 
-            console.log(
-                `Auth gRPC TLS server running on ${GRPC_HOST}:${boundPort}`
-            );
-
-            grpcServer.start();
-        }
+    console.log(
+        `Auth gRPC TLS server running on ${GRPC_HOST}:${boundPort}`
     );
+
+    return {
+        server: targetServer,
+        port: boundPort
+    };
 };
 
-export { grpcServer, startGrpcServer };
+const stopGrpcServer = (targetServer = grpcServer) => {
+    return new Promise((resolve) => {
+        targetServer.tryShutdown(() => resolve());
+    });
+};
+
+export {
+    grpcServer,
+    createAuthGrpcServer,
+    validateGrpcServerConfig,
+    startGrpcServer,
+    stopGrpcServer
+};

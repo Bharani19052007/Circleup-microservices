@@ -14,14 +14,10 @@ const { default: app } = await import("./app.js");
 const PORT = process.env.PORT || 5001;
 const grpcEnabled = process.env.AUTH_GRPC_ENABLED === "true";
 
-app.listen(PORT, "0.0.0.0", () => {
-    console.log(`Auth REST server running on port ${PORT}`);
-});
-
 if (grpcEnabled) {
     try {
         const { startGrpcServer } = await import("./grpc/grpc.server.js");
-        startGrpcServer();
+        await startGrpcServer();
     } catch (error) {
         console.error("Auth gRPC startup failed:", error.message);
         process.exit(1);
@@ -29,3 +25,7 @@ if (grpcEnabled) {
 } else {
     console.log("Auth gRPC server disabled");
 }
+
+app.listen(PORT, "0.0.0.0", () => {
+    console.log(`Auth REST server running on port ${PORT}`);
+});

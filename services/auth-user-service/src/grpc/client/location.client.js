@@ -4,7 +4,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
-import { AppError, isValidUuid } from "../../utils/errors.js";
+import {
+    AppError,
+    isValidUuid,
+    isValidHex64Key,
+    assertDistinctServiceKeys
+} from "../../utils/errors.js";
 
 dotenv.config();
 
@@ -223,13 +228,23 @@ const stopUserLocationSharing = async (userId, reason, options = {}) => {
     }
 
     const serviceSecret = process.env.AUTH_SERVICE_SECRET?.trim();
-    if (!serviceSecret) {
+    if (!isValidHex64Key(serviceSecret)) {
         throw new AppError(
             500,
             "LOCATION_CONFIG_ERROR",
-            "Location service credentials are not configured"
+            "Location service credentials are missing or invalid"
         );
     }
+
+    assertDistinctServiceKeys(
+        [
+            ["AUTH_SERVICE_SECRET", serviceSecret],
+            ["GROUP_TO_AUTH_GRPC_KEY", process.env.GROUP_TO_AUTH_GRPC_KEY],
+            ["MEDIA_TO_AUTH_GRPC_KEY", process.env.MEDIA_TO_AUTH_GRPC_KEY],
+            ["AUTH_TO_GROUP_GRPC_KEY", process.env.AUTH_TO_GROUP_GRPC_KEY]
+        ],
+        (message) => new AppError(500, "LOCATION_CONFIG_ERROR", message)
+    );
 
     const client = getLocationClient();
     const deadlineMs = getDeadlineMs(options.deadlineMs);

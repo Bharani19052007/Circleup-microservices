@@ -1,25 +1,30 @@
 import supabase, { supabaseAuth } from "../config/supabase.js";
 import { createClient } from "@supabase/supabase-js";
 import { stopUserLocationSharing } from "../grpc/client/location.client.js";
-import { AppError, isValidUuid } from "../utils/errors.js";
+import {
+    AppError,
+    MAX_BATCH_SIZE,
+    isValidUuid,
+    normalizeUuid
+} from "../utils/errors.js";
 
 const PERMANENT_SUSPENSION_BAN_DURATION = "876000h";
-const registerUser = async (email,password)=>{
-    const {data,error} = await supabaseAuth.auth.signUp({
-        email:email,
-        password:password
+const registerUser = async (email, password) => {
+    const { data, error } = await supabaseAuth.auth.signUp({
+        email: email,
+        password: password
     });
-    if(error){
+    if (error) {
         throw error;
     }
     return data;
 }
-const loginUser = async (email,password)=>{
-    const {data,error} = await supabaseAuth.auth.signInWithPassword({
-        email:email,
-        password:password
+const loginUser = async (email, password) => {
+    const { data, error } = await supabaseAuth.auth.signInWithPassword({
+        email: email,
+        password: password
     });
-    if(error){
+    if (error) {
         if (error.code === "user_banned") {
             throw new AppError(403, "ACCOUNT_SUSPENDED", "Account is suspended");
         }
@@ -41,13 +46,31 @@ const loginUser = async (email,password)=>{
     }
     return data;
 }
-const getUserProfile=async (userId)=>{
-    const {data,error} =await supabase.from('profiles').select('id,email,role,full_name,username,bio,avatar_url,created_at').eq('id',userId).single();
-    if(error){
+const getUserProfile = async (userId, deps = {}) => {
+    const dbClient = deps.dbClient ?? supabase;
+
+    if (!isValidUuid(userId)) {
+        throw new AppError(400, "INVALID_USER_ID", "Invalid user ID");
+    }
+
+    const normalizedUserId = normalizeUuid(userId);
+
+    const { data, error } = await dbClient
+        .from("profiles")
+        .select("id,email,role,full_name,username,bio,avatar_url,created_at")
+        .eq("id", normalizedUserId)
+        .maybeSingle();
+
+    if (error) {
         throw error;
     }
+
+    if (!data) {
+        throw new AppError(404, "USER_NOT_FOUND", "User profile not found");
+    }
+
     return data;
-}
+};
 const ALLOWED_PROFILE_UPDATE_FIELDS = [
     "full_name",
     "username",
@@ -55,7 +78,7 @@ const ALLOWED_PROFILE_UPDATE_FIELDS = [
     "avatar_url"
 ];
 
-const updateProfile = async (userId,profileData)=>{
+const updateProfile = async (userId, profileData) => {
     const sanitizedData = {};
     for (const field of ALLOWED_PROFILE_UPDATE_FIELDS) {
         if (profileData && Object.prototype.hasOwnProperty.call(profileData, field)) {
@@ -65,30 +88,30 @@ const updateProfile = async (userId,profileData)=>{
     if (Object.keys(sanitizedData).length === 0) {
         throw new AppError(400, "NO_VALID_PROFILE_FIELDS", "No valid profile fields provided for update");
     }
-    const {data,error} = await supabase.from("profiles").update(sanitizedData).eq("id",userId).select().single();
-    if(error){
+    const { data, error } = await supabase.from("profiles").update(sanitizedData).eq("id", userId).select().single();
+    if (error) {
         throw error;
     }
     return data;
 }
-const logoutUser = async(token)=>{
-    const {data,error} = await supabase.auth.admin.signOut(token,"local");
-    if(error){
+const logoutUser = async (token) => {
+    const { data, error } = await supabase.auth.admin.signOut(token, "local");
+    if (error) {
         throw error;
     }
     return data;
 }
-const refreshUserSession = async (refreshToken)=>{
-    const supaclient = createClient(process.env.SUPABASE_URL,process.env.SUPABASE_PUBLISHABLE_KEY,{
-        auth:{
-            persistSession:false,
-            autoRefreshToken:false
+const refreshUserSession = async (refreshToken) => {
+    const supaclient = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_PUBLISHABLE_KEY, {
+        auth: {
+            persistSession: false,
+            autoRefreshToken: false
         }
     });
-    const {data,error} = await supaclient.auth.refreshSession({
-        refresh_token:refreshToken
+    const { data, error } = await supaclient.auth.refreshSession({
+        refresh_token: refreshToken
     })
-    if(error){
+    if (error) {
         if (error.code === "user_banned") {
             throw new AppError(403, "ACCOUNT_SUSPENDED", "Account is suspended");
         }
@@ -110,55 +133,55 @@ const refreshUserSession = async (refreshToken)=>{
     }
     return data;
 }
-const verifyCurrentPassword = async (email,currentPassword)=>{
-    const supaclient = createClient(process.env.SUPABASE_URL,process.env.SUPABASE_PUBLISHABLE_KEY,{
-        auth:{
-            persistSession:false,
-            autoRefreshToken:false
+const verifyCurrentPassword = async (email, currentPassword) => {
+    const supaclient = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_PUBLISHABLE_KEY, {
+        auth: {
+            persistSession: false,
+            autoRefreshToken: false
         }
     });
-    const {data,error} = await supaclient.auth.signInWithPassword({
-        email:email,
-        password:currentPassword
+    const { data, error } = await supaclient.auth.signInWithPassword({
+        email: email,
+        password: currentPassword
     });
-    if(error){
+    if (error) {
         throw error;
     }
     return data;
 }
-const changePassword= async(email,currentPassword,newPassword)=>{
-    const supaclient = createClient(process.env.SUPABASE_URL,process.env.SUPABASE_PUBLISHABLE_KEY,{
-        auth:{
-            persistSession:false,
-            autoRefreshToken:false
+const changePassword = async (email, currentPassword, newPassword) => {
+    const supaclient = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_PUBLISHABLE_KEY, {
+        auth: {
+            persistSession: false,
+            autoRefreshToken: false
         }
     });
-    const {data,error} = await supaclient.auth.signInWithPassword({
-        email:email,
-        password:currentPassword
+    const { data, error } = await supaclient.auth.signInWithPassword({
+        email: email,
+        password: currentPassword
     });
-    if(error){
+    if (error) {
         throw error;
     }
-    const {data:updateData,error:updateError} = await supaclient.auth.updateUser({
-        password:newPassword
+    const { data: updateData, error: updateError } = await supaclient.auth.updateUser({
+        password: newPassword
     });
-    if(updateError){
+    if (updateError) {
         throw updateError;
     }
     return updateData;
 }
-const sendPasswordResetEmail = async (email)=>{
-    const supaclient = createClient(process.env.SUPABASE_URL,process.env.SUPABASE_PUBLISHABLE_KEY,{
-        auth:{
-            persistSession:false,
-            autoRefreshToken:false
+const sendPasswordResetEmail = async (email) => {
+    const supaclient = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_PUBLISHABLE_KEY, {
+        auth: {
+            persistSession: false,
+            autoRefreshToken: false
         }
     });
-    const {data,error} = await supaclient.auth.resetPasswordForEmail(email, {
+    const { data, error } = await supaclient.auth.resetPasswordForEmail(email, {
         redirectTo: "http://localhost:5173/reset-password"
     });
-    if(error){
+    if (error) {
         throw error;
     }
     return data;
@@ -189,17 +212,46 @@ const resetUserPassword = async (access_token, refresh_token, new_password) => {
     }
     return data;
 };
-const getUsersByIds = async (userIds) => {
-    const { data, error } = await supabase
+const getUsersByIds = async (userIds, deps = {}) => {
+    const dbClient = deps.dbClient ?? supabase;
+
+    if (!Array.isArray(userIds) || userIds.length === 0) {
+        throw new AppError(400, "INVALID_USER_ID", "At least one user ID is required");
+    }
+
+    if (userIds.length > MAX_BATCH_SIZE) {
+        throw new AppError(
+            400,
+            "INVALID_BATCH_SIZE",
+            `A maximum of ${MAX_BATCH_SIZE} user IDs may be requested at once`
+        );
+    }
+
+    const normalizedIds = [];
+    const seen = new Set();
+
+    for (const rawId of userIds) {
+        if (!isValidUuid(rawId)) {
+            throw new AppError(400, "INVALID_USER_ID", "All user IDs must be valid UUIDs");
+        }
+
+        const normalized = normalizeUuid(rawId);
+        if (!seen.has(normalized)) {
+            seen.add(normalized);
+            normalizedIds.push(normalized);
+        }
+    }
+
+    const { data, error } = await dbClient
         .from("profiles")
         .select("id,email,role,full_name,username,bio,avatar_url,created_at")
-        .in("id", userIds);
+        .in("id", normalizedIds);
 
     if (error) {
         throw error;
     }
 
-    return data;
+    return data ?? [];
 };
 const isMissingRpcError = (error) => {
     return error?.code === "PGRST202" || error?.code === "42883";
@@ -578,6 +630,69 @@ const reactivateAccount = async (userId, deps = {}) => {
         authBanned: false
     };
 };
+
+const getUserDetails = async (userId, deps = {}) => {
+    const dbClient = deps.dbClient ?? supabase;
+
+    if (!isValidUuid(userId)) {
+        throw new AppError(400, "INVALID_USER_ID", "Invalid user ID");
+    }
+
+    const normalizedUserId = normalizeUuid(userId);
+
+    const { data, error } = await dbClient
+        .from("profiles")
+        .select("id, username, full_name")
+        .eq("id", normalizedUserId)
+        .maybeSingle();
+
+    if (error) {
+        throw error;
+    }
+
+    if (!data) {
+        throw new AppError(404, "USER_NOT_FOUND", "User not found");
+    }
+
+    return {
+        user_id: data.id,
+        username: data.username ?? "",
+        display_name: data.full_name ?? ""
+    };
+};
+
+const checkUserStatus = async (userId, deps = {}) => {
+    const dbClient = deps.dbClient ?? supabase;
+
+    if (!isValidUuid(userId)) {
+        throw new AppError(400, "INVALID_USER_ID", "Invalid user ID");
+    }
+
+    const normalizedUserId = normalizeUuid(userId);
+
+    const { data, error } = await dbClient
+        .from("profiles")
+        .select("id, status")
+        .eq("id", normalizedUserId)
+        .maybeSingle();
+
+    if (error) {
+        throw error;
+    }
+
+    if (!data) {
+        return {
+            exists: false,
+            active: false
+        };
+    }
+
+    return {
+        exists: true,
+        active: data.status === "active"
+    };
+};
+
 export {
     registerUser,
     loginUser,
@@ -592,5 +707,7 @@ export {
     getUsersByIds,
     deleteAccount,
     suspendAccount,
-    reactivateAccount
+    reactivateAccount,
+    getUserDetails,
+    checkUserStatus,
 };
