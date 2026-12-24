@@ -4,6 +4,11 @@ import {
     getLocationClient
 } from "./location.config.js";
 
+import {
+    findReusedKeyName,
+    isValidHexKey
+} from "./grpc.keys.js";
+
 // Validate UUID
 function validateUUID(value, fieldName) {
 
@@ -24,9 +29,15 @@ function createMetadata(token, requireJWT = false) {
     const serviceKey =
         process.env.GROUP_TO_LOCATION_GRPC_KEY;
 
-    if (!serviceKey?.trim()) {
+    if (!isValidHexKey(serviceKey)) {
         throw new Error(
-            "GROUP_TO_LOCATION_GRPC_KEY is missing"
+            "GROUP_TO_LOCATION_GRPC_KEY must be a 64-character hexadecimal key"
+        );
+    }
+
+    if (findReusedKeyName("GROUP_TO_LOCATION_GRPC_KEY", serviceKey) !== null) {
+        throw new Error(
+            "Use distinct service keys for each direction"
         );
     }
 
@@ -56,7 +67,7 @@ function createMetadata(token, requireJWT = false) {
             .replace(/^Bearer\s+/i, "")
             .trim();
 
-        if (!rawToken) {
+        if (!rawToken || /[\s,]/.test(rawToken)) {
             throw new Error("User JWT is required");
         }
 
