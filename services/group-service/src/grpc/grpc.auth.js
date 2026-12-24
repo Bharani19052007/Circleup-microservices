@@ -4,6 +4,7 @@ import { grpc } from "./grpc.config.js";
 
 import {
     assertDistinctHexKey,
+    resolveAuthToGroupKey,
     verifyHexKey as verifyServiceKey
 } from "./grpc.keys.js";
 
@@ -25,10 +26,18 @@ const locationServiceKey = assertDistinctHexKey(
     process.env.LOCATION_SERVICE_GRPC_KEY
 );
 
+const resolvedAuthKey = resolveAuthToGroupKey(process.env);
+
 const authServiceKey = assertDistinctHexKey(
-    "AUTH_SERVICE_GRPC_KEY",
-    process.env.AUTH_SERVICE_GRPC_KEY
+    "AUTH_TO_GROUP_GRPC_KEY",
+    resolvedAuthKey.value
 );
+
+if (resolvedAuthKey.deprecated) {
+    console.warn(
+        "AUTH_SERVICE_GRPC_KEY is deprecated; migrate to AUTH_TO_GROUP_GRPC_KEY"
+    );
+}
 
 
 // ==========================================

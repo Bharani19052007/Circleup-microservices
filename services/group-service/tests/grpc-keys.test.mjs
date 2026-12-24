@@ -3,10 +3,12 @@ import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 
 import {
+    DEPRECATED_AUTH_KEY_ALIAS,
     DIRECTIONAL_KEY_NAMES,
     assertDistinctHexKey,
     findReusedKeyName,
     isValidHexKey,
+    resolveAuthToGroupKey,
     verifyHexKey
 } from "../src/grpc/grpc.keys.js";
 
@@ -50,9 +52,55 @@ test("grpc.keys helpers validate format, constant-time equality, and uniqueness"
     );
 });
 
-test("grpc.auth rejects missing, malformed, and reused MEDIA/LOCATION/AUTH keys", async () => {
+test("resolveAuthToGroupKey handles primary key, deprecated alias, matching pair, and conflicts", () => {
+    const k1 = key();
+    const k2 = key();
+
+    assert.deepEqual(resolveAuthToGroupKey({}), { value: undefined, source: null, deprecated: false });
+    assert.deepEqual(resolveAuthToGroupKey({ AUTH_TO_GROUP_GRPC_KEY: k1 }), {
+        value: k1, source: "AUTH_TO_GROUP_GRPC_KEY", deprecated: false
+    });
+    assert.deepEqual(resolveAuthToGroupKey({ [DEPRECATED_AUTH_KEY_ALIAS]: k1 }), {
+        value: k1, source: DEPRECATED_AUTH_KEY_ALIAS, deprecated: true
+    });
+    assert.deepEqual(resolveAuthToGroupKey({
+        AUTH_TO_GROUP_GRPC_KEY: k1,
+        [DEPRECATED_AUTH_KEY_ALIAS]: k1.toUpperCase()
+    }), {
+        value: k1, source: "AUTH_TO_GROUP_GRPC_KEY", deprecated: false
+    });
+
+    assert.throws(
+        () => resolveAuthToGroupKey({
+            AUTH_TO_GROUP_GRPC_KEY: k1,
+            [DEPRECATED_AUTH_KEY_ALIAS]: k2
+        }),
+        /conflict/
+    );
+    assert.throws(
+        () => resolveAuthToGroupKey({
+            AUTH_TO_GROUP_GRPC_KEY: k1,
+            [DEPRECATED_AUTH_KEY_ALIAS]: "bad-key"
+        }),
+        /AUTH_TO_GROUP_GRPC_KEY must be a distinct 64-character hex key/
+    );
+
+    const env = { ...freshEnv(), [DEPRECATED_AUTH_KEY_ALIAS]: k1 };
+    env.AUTH_TO_GROUP_GRPC_KEY = k1.toUpperCase();
+    assert.equal(findReusedKeyName("AUTH_TO_GROUP_GRPC_KEY", env.AUTH_TO_GROUP_GRPC_KEY, env), null);
+    assert.equal(findReusedKeyName("GROUP_TO_AUTH_GRPC_KEY", k1, env), "AUTH_TO_GROUP_GRPC_KEY");
+
+    const aliasOnly = freshEnv();
+    delete aliasOnly.AUTH_TO_GROUP_GRPC_KEY;
+    aliasOnly[DEPRECATED_AUTH_KEY_ALIAS] = k1;
+    assert.equal(findReusedKeyName("GROUP_TO_AUTH_GRPC_KEY", k1, aliasOnly), DEPRECATED_AUTH_KEY_ALIAS);
+});
+
+test("grpc.auth rejects missing, malformed, conflicting, and reused MEDIA/LOCATION/AUTH keys", async () => {
     const saved = { ...process.env };
+    const origWarn = console.warn;
     try {
+        delete process.env[DEPRECATED_AUTH_KEY_ALIAS];
         Object.assign(process.env, {
             SUPABASE_URL: "http://127.0.0.1:1",
             AUTH_SUPABASE_URL: "http://127.0.0.1:1",
@@ -62,7 +110,7 @@ test("grpc.auth rejects missing, malformed, and reused MEDIA/LOCATION/AUTH keys"
             ...freshEnv()
         });
 
-        for (const target of ["MEDIA_SERVICE_GRPC_KEY", "LOCATION_SERVICE_GRPC_KEY", "AUTH_SERVICE_GRPC_KEY"]) {
+        for (const target of ["MEDIA_SERVICE_GRPC_KEY", "LOCATION_SERVICE_GRPC_KEY", "AUTH_TO_GROUP_GRPC_KEY"]) {
             const orig = process.env[target];
             try {
                 for (const other of DIRECTIONAL_KEY_NAMES) {
@@ -83,12 +131,40 @@ test("grpc.auth rejects missing, malformed, and reused MEDIA/LOCATION/AUTH keys"
             }
         }
 
+        // Deprecated alias alone works and emits a safe deprecation warning
+        const warnings = [];
+        console.warn = (...args) => warnings.push(args.join(" "));
+        const savedPrimary = process.env.AUTH_TO_GROUP_GRPC_KEY;
+        const aliasVal = key();
+        delete process.env.AUTH_TO_GROUP_GRPC_KEY;
+        process.env[DEPRECATED_AUTH_KEY_ALIAS] = aliasVal;
+        const aliasMod = await import(`../src/grpc/grpc.auth.js?aliasOnly=${randomUUID()}`);
+        assert.equal(typeof aliasMod.authenticateCall, "function");
+        assert.ok(warnings.some((w) => w.includes("AUTH_SERVICE_GRPC_KEY is deprecated")));
+        assert.ok(!warnings.join(" ").includes(aliasVal));
+
+        // Conflicting primary and alias fail closed
+        process.env.AUTH_TO_GROUP_GRPC_KEY = key();
+        await assert.rejects(
+            import(`../src/grpc/grpc.auth.js?conflict=${randomUUID()}`),
+            /conflict/
+        );
+
+        // Matching primary and alias succeed as one logical credential
+        process.env.AUTH_TO_GROUP_GRPC_KEY = aliasVal.toUpperCase();
+        const matchMod = await import(`../src/grpc/grpc.auth.js?match=${randomUUID()}`);
+        assert.equal(typeof matchMod.authenticateCall, "function");
+
+        process.env.AUTH_TO_GROUP_GRPC_KEY = savedPrimary;
+        delete process.env[DEPRECATED_AUTH_KEY_ALIAS];
+
         delete process.env.MEDIA_SERVICE_GRPC_KEY;
         await assert.rejects(
             import(`../src/grpc/grpc.auth.js?missingMedia=${randomUUID()}`),
             /MEDIA_SERVICE_GRPC_KEY must be a distinct 64-character hex key/
         );
     } finally {
+        console.warn = origWarn;
         for (const k of Object.keys(process.env)) {
             if (!(k in saved)) delete process.env[k];
         }
@@ -96,11 +172,12 @@ test("grpc.auth rejects missing, malformed, and reused MEDIA/LOCATION/AUTH keys"
     }
 });
 
-test("location.client rejects missing, malformed, reused keys and malformed JWTs", async () => {
+test("location.client rejects missing, malformed, reused keys (incl. alias) and malformed JWTs", async () => {
     const saved = { ...process.env };
     const groupId = randomUUID();
     const userId = randomUUID();
     try {
+        delete process.env[DEPRECATED_AUTH_KEY_ALIAS];
         Object.assign(process.env, freshEnv());
         const locationClient = await import("../src/grpc/location.client.js");
 
@@ -125,6 +202,15 @@ test("location.client rejects missing, malformed, reused keys and malformed JWTs
             );
         }
 
+        const aliasOnlyKey = key();
+        delete process.env.AUTH_TO_GROUP_GRPC_KEY;
+        process.env[DEPRECATED_AUTH_KEY_ALIAS] = aliasOnlyKey;
+        process.env.GROUP_TO_LOCATION_GRPC_KEY = aliasOnlyKey;
+        await assert.rejects(
+            locationClient.stopMemberLocation(groupId, userId),
+            /Use distinct service keys/
+        );
+
         process.env.GROUP_TO_LOCATION_GRPC_KEY = key();
         await assert.rejects(
             locationClient.getGroupPins(groupId, userId, "bad token"),
@@ -142,10 +228,12 @@ test("location.client rejects missing, malformed, reused keys and malformed JWTs
     }
 });
 
-test("peer.client rejects reused GROUP_TO_MEDIA_GRPC_KEY across all directional keys", async () => {
+test("peer.client rejects reused GROUP_TO_MEDIA_GRPC_KEY and GROUP_TO_AUTH_GRPC_KEY across all directional keys", async () => {
     const saved = { ...process.env };
     const groupId = randomUUID();
+    const userId = randomUUID();
     try {
+        delete process.env[DEPRECATED_AUTH_KEY_ALIAS];
         Object.assign(process.env, freshEnv());
         const { callPeer } = await import("../src/grpc/peer.client.js");
 
@@ -157,6 +245,15 @@ test("peer.client rejects reused GROUP_TO_MEDIA_GRPC_KEY across all directional 
                 /Use distinct service keys/
             );
         }
+
+        const aliasKey = key();
+        delete process.env.AUTH_TO_GROUP_GRPC_KEY;
+        process.env[DEPRECATED_AUTH_KEY_ALIAS] = aliasKey;
+        process.env.GROUP_TO_AUTH_GRPC_KEY = aliasKey.toUpperCase();
+        await assert.rejects(
+            callPeer("AUTH", "getUserProfile", { user_id: userId }),
+            /Use distinct service keys/
+        );
     } finally {
         for (const k of Object.keys(process.env)) {
             if (!(k in saved)) delete process.env[k];
