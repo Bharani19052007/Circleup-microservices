@@ -40,7 +40,7 @@ test("Group gRPC over loopback TLS, simulated Auth, Media and Supabase", async t
         SUPABASE_URL: "http://127.0.0.1:1", AUTH_SUPABASE_URL: "http://127.0.0.1:1",
         SUPABASE_SECRET_KEY: key(), AUTH_SUPABASE_PUBLISHABLE_KEY: key(), SUPABASE_SCHEMA: "group_service",
         MEDIA_SERVICE_GRPC_KEY: key(), LOCATION_SERVICE_GRPC_KEY: key(),
-        AUTH_SERVICE_GRPC_KEY: key(),
+        AUTH_TO_GROUP_GRPC_KEY: key(),
         GROUP_TO_AUTH_GRPC_KEY: key(), GROUP_TO_MEDIA_GRPC_KEY: key(), GROUP_TO_LOCATION_GRPC_KEY: key()
     });
     async function start(name, service, handlers) {
@@ -140,7 +140,7 @@ test("Group gRPC over loopback TLS, simulated Auth, Media and Supabase", async t
 
     t.after(() => authCaller.close());
 
-    const authKey = process.env.AUTH_SERVICE_GRPC_KEY;
+    const authKey = process.env.AUTH_TO_GROUP_GRPC_KEY;
 
     function callAsAuth(method, request, options = {}) {
 
@@ -353,7 +353,9 @@ test("Group gRPC over loopback TLS, simulated Auth, Media and Supabase", async t
 
     await t.test("Auth rejects duplicate configured service keys", async () => {
 
-        const saved = process.env.AUTH_SERVICE_GRPC_KEY;
+        const saved = process.env.AUTH_TO_GROUP_GRPC_KEY;
+        const savedAlias = process.env.AUTH_SERVICE_GRPC_KEY;
+        delete process.env.AUTH_SERVICE_GRPC_KEY;
 
         try {
             for (const name of [
@@ -363,15 +365,16 @@ test("Group gRPC over loopback TLS, simulated Auth, Media and Supabase", async t
                 "GROUP_TO_MEDIA_GRPC_KEY",
                 "GROUP_TO_LOCATION_GRPC_KEY"
             ]) {
-                process.env.AUTH_SERVICE_GRPC_KEY = process.env[name];
+                process.env.AUTH_TO_GROUP_GRPC_KEY = process.env[name];
 
                 await assert.rejects(
                     import("../src/grpc/grpc.auth.js?duplicate=" + randomUUID()),
-                    new RegExp(`(AUTH_SERVICE_GRPC_KEY|${name}) must be a distinct`)
+                    new RegExp(`(AUTH_TO_GROUP_GRPC_KEY|${name}) must be a distinct`)
                 );
             }
         } finally {
-            process.env.AUTH_SERVICE_GRPC_KEY = saved;
+            process.env.AUTH_TO_GROUP_GRPC_KEY = saved;
+            if (savedAlias !== undefined) process.env.AUTH_SERVICE_GRPC_KEY = savedAlias;
         }
     });
 

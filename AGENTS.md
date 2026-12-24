@@ -16,7 +16,7 @@ This file establishes persistent operating rules, architecture boundaries, secur
   - Keep `services/media-service/src/proto/group.proto` and `services/location-service/src/proto/group.proto` aligned with `proto/group.proto`.
 - **Services & ownership boundaries**:
   - `services/group-service/` — REST `3002`, gRPC `50052` (Group owner; see [services/group-service/AGENTS.md](services/group-service/AGENTS.md)).
-  - `services/auth-user-service/` — REST `5001`, gRPC `50051` (Auth owner; active branch `origin/feature/auth-user` at `33f08b5` — **do not overwrite, merge, or deploy from this worktree**).
+  - `services/auth-user-service/` — REST `5001`, gRPC `50051` (Auth owner; active branch `origin/feature/auth-user` at `4e6a1f7` [Phase 1; Phase 2 pending] — **do not overwrite, merge, or deploy from this worktree**).
   - `services/media-service/` — REST `5004`, gRPC `50054` (Media owner — **do not silently modify business logic**; propose fixes via docs).
   - `services/location-service/` — REST `5000`, gRPC `50053` (Location owner).
   - `frontend/member-app/`, `frontend/admin-portal/` — React/Vite frontends.
@@ -36,7 +36,7 @@ This file establishes persistent operating rules, architecture boundaries, secur
    - Isolated live Docker tests against empty vs populated data
    - Full cross-service production/staging readiness
 10. Keep `DeleteGroupMedia` disconnected from Group REST routes and workers until a durable authorized cleanup workflow is agreed and tested against disposable data.
-11. Keep `AUTH_GRPC_ENABLED=false` in `docker-compose.yml` until `33f08b5` reconciliation, TLS cert mounts, key configuration, and Docker verification are complete.
+11. Keep `AUTH_GRPC_ENABLED=false` in `docker-compose.yml` until Auth `4e6a1f7`/Phase 2 reconciliation (including missing `withMediaServiceAuth` export and `auth.proto` alignment), TLS cert mounts, key configuration, and Docker verification are complete.
 
 ## Security Rules (gRPC)
 
@@ -57,17 +57,20 @@ Automated loopback TLS contract tests (Node 22.20+, OpenSSL 3; no live Supabase 
 ```powershell
 # On Windows with Git OpenSSL:
 $env:OPENSSL_EXE='C:\Program Files\Git\usr\bin\openssl.exe'
-# Group-only suite (independent of Auth/Media edits; 47/47 passing on origin/develop):
+# Group-only suite (independent of Auth/Media edits; 48/48 passing):
 node --test services/group-service/tests/grpc-contract.test.mjs services/group-service/tests/grpc-keys.test.mjs services/group-service/tests/rest-auth.test.mjs services/group-service/tests/group-hardening.test.mjs
-# Full cross-service integration suite (69/69 passing):
+# Full cross-service integration suite (70/70 passing):
 node --test services/group-service/tests/grpc-contract.test.mjs services/group-service/tests/grpc-keys.test.mjs services/group-service/tests/rest-auth.test.mjs services/group-service/tests/group-hardening.test.mjs services/group-service/tests/media-client-integration.test.mjs services/media-service/tests/grpc-auth.test.mjs services/auth-user-service/tests/grpc-auth.test.mjs
 ```
 
-Current verified baseline (2026-12-24):
-- Group-only automated tests (verified standalone on `origin/develop` `b7fe882`): **47/47 passing** (Group contract: 34, Group keys: 4, Group REST auth: 5, Group hardening: 4).
-- Full cross-service loopback TLS / HTTP suite: **69/69 passing** (adds `media-client-integration.test.mjs`: 5, Media auth: 8, Auth auth: 9).
-- Isolated Group Docker image (`circleup-group-service:grpc-hardened-v1`): verified non-root `node`, zero secrets/env/certs inside, `GET /health` `200`, malformed JSON `400`, unauth `401`, gRPC TLS `:50052` listening.
+Current verified baseline (2026-12-24; PR #18 merged `0bd7153`, PR #19 Location merged `8369cc8`):
+- Group-only automated tests (verified standalone on `origin/develop` `8369cc8` with follow-up files): **48/48 passing** (Group contract: 34, Group keys incl. `AUTH_TO_GROUP_GRPC_KEY` alias/conflict: 5, Group REST auth: 5, Group hardening: 4). Location `service-auth.test.mjs` on `8369cc8`: **10/10 passing**.
+- Follow-up Group commits `845b4a8` + `f812f9b` pushed to `origin/feature/group-grpc-integration` (awaiting new follow-up PR to `develop`; PR #18 is already merged).
+- Full cross-service loopback TLS / HTTP suite: **70/70 passing** (adds `media-client-integration.test.mjs`: 5, Media auth: 8, Auth auth: 9).
+- Location `370dea6` unit tests (`service-auth.test.mjs`): **10/10 passing**; isolated Group–Location Docker TLS test (`circleup-group-service:grpc-hardened-v1` ↔ `circleup-location-service:370dea6-test`, real TLS/keys, **mocked** Supabase/JWT): **22/22 passing** (1 fail-closed startup check + 21 test-driver checks across all 5 RPCs).
+- Isolated Group Docker image (`circleup-group-service:grpc-hardened-v2`, `e437f34bb565`): verified non-root `node`, zero secrets/env/certs inside, conflicting alias rejected on startup, `GET /health` `200`, Auth 6/6 RPCs over TLS (mock Supabase), Media/Location authz preserved, TLS hostname mismatch rejected.
 - Isolated live Docker Group-to-Media test (`circleup-media-service:grpc-tls-v3`): **22/22 passing** (empty-UUID live Supabase reads + TLS/hostname/CA/auth/metadata/UUID/unknown-RPC checks). Populated UUID rows and mutation RPCs remain **unverified live**.
+- Legacy `AUTH_SERVICE_GRPC_KEY` previously exposed must be treated as **compromised** and must **not** be reused for new isolated Auth integration; wait for the Auth developer's fresh coordinated `AUTH_TO_GROUP_GRPC_KEY`.
 
 ## Project Documentation Index
 
@@ -79,6 +82,8 @@ Current verified baseline (2026-12-24):
 - [docs/INTEGRATION.md](docs/INTEGRATION.md) — Integration matrix, Auth `33f08b5` compatibility report, live test report, and security review
 - [docs/DECISIONS.md](docs/DECISIONS.md) — Architecture & integration decisions (ADRs)
 - [docs/MEDIA_FIXTURE_PLAN.md](docs/MEDIA_FIXTURE_PLAN.md) — Disposable Media DB/storage fixture plan (awaiting approval)
+- [docs/INTEGRATION_TEST_ENVIRONMENT.md](docs/INTEGRATION_TEST_ENVIRONMENT.md) — Four-service test environment comparison, migration/fixture plan, and migration `015` verification plan
+- [docs/ACCEPTANCE_TEST_MATRIX.md](docs/ACCEPTANCE_TEST_MATRIX.md) — Unified Auth/Group/Location/Media acceptance test matrix
 - [docs/AUTH_PROPOSED_CHANGES.md](docs/AUTH_PROPOSED_CHANGES.md) — Non-applied hardening proposal for Auth `33f08b5`
 - [docs/DIFF_SUMMARY.md](docs/DIFF_SUMMARY.md) — Focused Group-owned vs cross-service diff summaries
 - [GROUP-GRPC.md](GROUP-GRPC.md) — Concise Group gRPC integration quick reference
