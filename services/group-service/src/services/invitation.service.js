@@ -11,6 +11,17 @@ function createError(message, statusCode) {
     return error;
 }
 
+export function isDuplicatePendingInvitationError(error) {
+    if (error?.code !== "23505") {
+        return false;
+    }
+
+    const constraintPattern = /(^|[^a-z0-9_])uq_pending_group_recipient([^a-z0-9_]|$)/i;
+    return [error.constraint, error.message, error.details].some(
+        (value) => typeof value === "string" && constraintPattern.test(value)
+    );
+}
+
 // Create group invitation
 export async function createInvitation(
     groupId,
@@ -164,12 +175,7 @@ try {
 } catch (error) {
 
     // Check duplicate pending invitation
-    if (
-        error.code === "23505" &&
-        error.message?.includes(
-            '"uq_pending_group_recipient"'
-        )
-    ) {
+    if (isDuplicatePendingInvitationError(error)) {
         throw createError(
             "A pending invitation already exists for this recipient",
             409

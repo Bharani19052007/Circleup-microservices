@@ -1,0 +1,212 @@
+# Integration & Security Report — CircleUp-Group-gRPC
+
+Last updated: 2026-12-24
+
+## 1. Service Communication & Proto Matrix
+
+| Direction | Proto Service | Port | Key Env Var | Auth / User JWT | Current State |
+|---|---|---|---|---|---|
+| Media → Group | `circleup.group.v1.GroupService` | `50052` | `MEDIA_SERVICE_GRPC_KEY` | `x-service-name=media-service`, JWT required except `CheckGroupExists` | Implemented & loopback-tested (34/34). Media REST routes not yet calling helpers. |
+| Location → Group | `circleup.group.v1.GroupService` | `50052` | `LOCATION_SERVICE_GRPC_KEY` | `x-service-name=location-service`, `CheckMembership` only, JWT required | Implemented & running in common containers. |
+| Auth → Group | `circleup.group.v1.GroupService` | `50052` | `AUTH_SERVICE_GRPC_KEY` | `x-service-name=auth-user-service`, 6 RPCs allowlisted, JWT required except `CheckGroupExists` | Implemented & loopback-tested (34/34). Not yet called by Auth (`33f08b5` has no Group client). |
+| Group → Location | `circleup.location.v1.LocationService` | `50053` | `GROUP_TO_LOCATION_GRPC_KEY` | `x-service-name=group-service`; JWT on `Get*` reads only | Active (cleanup worker via migration 014 outbox). |
+| Group → Media | `media.MediaService` | `50054` | `GROUP_TO_MEDIA_GRPC_KEY` | `x-service-name=group-service`, no user JWT, 9-RPC allowlist | Opt-in client + secured server built as `circleup-media-service:grpc-tls-v3`. Loopback TLS (8/8) + isolated live Docker empty-UUID check (22/22) passed. `DeleteGroupMedia` kept disconnected. |
+| Group → Auth | `circleup.auth.v1.AuthService` | `50051` | `GROUP_TO_AUTH_GRPC_KEY` | `x-service-name=group-service`, no user JWT, 2-RPC allowlist | Opt-in client + local Auth server hardening loopback-tested (9/9). **Diverges from `origin/feature/auth-user` (`33f08b5`); keep `AUTH_GRPC_ENABLED=false` until reconciled.** |
+| Auth → Location | `circleup.location.v1.LocationService` | `50053` | `AUTH_SERVICE_SECRET` | `x-service-name=auth-user-service`, `StopUserLocationSharing` only | Implemented in `origin/feature/auth-user` (`33f08b5`); **absent** in `CircleUp-Group-gRPC`. |
+
+Canonical protos: `proto/auth.proto`, `proto/group.proto`, `proto/location.proto`, `proto/media.proto`. Contract test verifies `proto/group.proto` == Media's copy, `proto/auth.proto` == Auth's copy, `proto/media.proto` == Media's copy.
+
+Note on proto-loader defaults: Group's `peer.client.js` loads protos with `defaults: false` and `longs: String`, so proto3 default scalar values (`0`, `""`, `[]`) may arrive as `undefined` on consumers of `auth.client.js` and `media.client.js`.
+
+---
+
+## 2. Task 2 — Auth Compatibility Report (`CircleUp-Group-gRPC` vs `origin/feature/auth-user` @ `33f08b5`)
+
+Remote check (`git ls-remote origin refs/heads/feature/auth-user refs/heads/develop`):
+- `origin/feature/auth-user`: **`33f08b5c1dd3e93062c8a3a138aef39fcc4c6225`** (no newer commits; dated 2026-12-24 09:52:14 +0530; running in `circleup-team-auth-user-service-1` as `circleup-auth-integration:33f08b5`).
+- `origin/develop`: `b7fe882ef1b7ec9672959f5bba0114ecd090399e` (base of `CircleUp-Group-gRPC`).
+
+### A. Duplicate / Overlapping Implementations (Do Not Blindly Merge)
+
+| File | Local (`CircleUp-Group-gRPC`) | Upstream (`33f08b5`) | Key Differences / Conflict |
+|---|---|---|---|
+| `src/grpc/grpc.auth.js` | 64-hex key validation at load time, rejects reuse vs `AUTH_SERVICE_GRPC_KEY`, exact metadata (no `.trim()`), explicit 2-RPC allowlist, UUID & batch-size (1–100) validation, `try/catch` sanitized `INTERNAL` (`"Auth operation failed"`). | Checks `GROUP_TO_AUTH_GRPC_KEY` at call time only, `.trim()`s metadata, **no** RPC allowlist, **no** key-reuse check, **no** UUID/batch validation, **no** `try/catch` error sanitization. | **Semantic & merge conflict** — local is stricter and safer; keep local behavior. |
+| `src/grpc/grpc.server.js` | Wraps both RPCs with request validators, `startGrpcServer()` returns a Promise (rejects on bind error), requires `GRPC_TLS_CERT_PATH`/`GRPC_TLS_KEY_PATH` explicitly, no deprecated `grpcServer.start()`. | Validates `GRPC_PORT`, `GROUP_TO_AUTH_GRPC_KEY`, cert/key existence; defaults to `certs/auth.crt` and **`certs/auth-service.key`**; calls deprecated `grpcServer.start()`; callback-only `bindAsync` (logs error, does **not** fail process). | **Merge conflict + key filename mismatch** (`auth-service.key` vs local `.env.example`'s `auth.key`). |
+| `src/server.js` | `import "dotenv/config"`, awaits `startGrpcServer()` **before** `app.listen()`, exits `1` on failure when `AUTH_GRPC_ENABLED=true`. | Uses explicit `dotenv.config({ path: "../.env" })` + dynamic `await import("./app.js")`, starts `app.listen()` **unconditionally before** `bindAsync` resolves, does not `await startGrpcServer()`. | **Merge conflict** — local fails closed cleanly. |
+| `src/grpc/handlers/auth.handler.js` | Maps `PGRST116`→`NOT_FOUND`, other DB errors→`INTERNAL` (`"Failed to retrieve user profile"`), deduplicates `user_ids` (case-insensitive), uses `grpc.status.*`. | Untouched in `33f08b5` (still maps all `GetUserProfile` errors including DB outages to `code: 5` `NOT_FOUND`). | Safe improvement to port to Auth branch. |
+| `.dockerignore` | Excludes `.env`, `.env.*`, `certs/`, `**/*.key`, `**/*.pem`, `**/*.crt`, `**/*.csr`, `**/*.pfx`, `**/*.p12`. | Excludes only `.env.*`, `certs/*.key`, `certs/*.csr` (allows `.pem`/`.crt`/`.pfx`/`.p12`). | **Merge conflict** — prefer local stricter list. |
+| `.env.example` | Documents `AUTH_GRPC_ENABLED=false`, `GRPC_TLS_KEY_PATH=/app/certs/auth.key`, `GROUP_TO_AUTH_GRPC_KEY`, optional `AUTH_SERVICE_GRPC_KEY`. | Documents `GRPC_TLS_KEY_PATH=/app/certs/auth-service.key`, `LOCATION_SERVICE_*`, `AUTH_SERVICE_SECRET`, `AUTH_GRPC_ENABLED=false`. | Combine both variable sets after aligning cert key filename. |
+
+### B. Features Present ONLY in `origin/feature/auth-user` (`33f08b5`) — Missing Locally
+
+1. **Account lifecycle & suspension**:
+   - `DELETE /account`, `DELETE /account/:userId`
+   - `PATCH /account/suspend`, `PATCH /account/:userId/suspend`
+   - `PATCH /account/:userId/reactivate` (admin-only)
+   - `middleware/authorizeAccountAction.js`, `middleware/authorizeAdmin.js`, `utils/errors.js` (`AppError`, `isValidUuid`)
+   - `profiles.status === "suspended"` & `error.code === "user_banned"` checks in `auth.middleware.js`, `loginUser`, and `refreshUserSession`
+   - Field allowlist on `updateProfile` (`full_name`, `username`, `bio`, `avatar_url`)
+2. **Last-active-admin protection migrations & RPCs**:
+   - `migrations/001_add_profile_suspension_status.sql`
+   - `migrations/002_last_admin_protection.sql` (`assert_admin_action_allowed`, `suspend_profile_guarded`, advisory-lock triggers)
+3. **Auth → Location gRPC client**:
+   - `src/grpc/client/location.client.js` & `location.proto` (subset matching `proto/location.proto` field numbers/enums for `StopUserLocationSharing`; uses `AUTH_SERVICE_SECRET`, retries retryable gRPC codes up to 3 attempts, disallows `grpc.ssl_target_name_override` outside `development`/`test`).
+4. **Tests & Docker improvements**:
+   - `tests/fault-injection.test.mjs` (464 lines)
+   - `Dockerfile` adds `ENV NODE_ENV=production`, `npm cache clean --force`, `HEALTHCHECK` against `/api/auth/test`.
+   - Updated `src/grpc/client/test-client.js` to TLS + `x-service-name`/`x-service-key` (note: uses `grpc.ssl_target_name_override: "auth-user-service"` for localhost manual testing).
+
+### C. Incompatible / Risky Changes in `33f08b5`
+
+1. **`docker-compose.yml` REST binding**: Changes `127.0.0.1:5001:5001` → **`100.89.84.72:5001:5001`** (Tailscale IP). Confirm whether exposing Auth REST on Tailscale IP is intentional before merging.
+2. **Committed certificates**: `33f08b5` commits `services/auth-user-service/certs/auth.crt` and `services/auth-user-service/certs/circleup-ca.pem`. Confirm repo policy (private keys are not committed, only public certs, though mounting runtime certs from outside the repo matches Group/Location).
+3. **Key filename mismatch**: `33f08b5` expects `/app/certs/auth-service.key`; local `.env.example` expects `/app/certs/auth.key`.
+4. **Key-reuse gap**: `33f08b5` has no startup check ensuring `GROUP_TO_AUTH_GRPC_KEY` differs from `AUTH_SERVICE_SECRET` and `AUTH_SERVICE_GRPC_KEY`.
+5. **Non-canonical `location.proto`**: `33f08b5` adds `services/auth-user-service/src/grpc/client/location.proto` instead of referencing `proto/location.proto` (currently compatible subset, risk of drift).
+6. **Env file gap in `CircleUp-Group-gRPC`**: Local `services/auth-user-service/.env` only contains `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SUPABASE_PUBLISHABLE_KEY`, `PORT`.
+
+### D. Proposed Action Plan for Auth Developer (on `feature/auth-user`)
+
+1. Keep all `33f08b5` account suspension/deletion/reactivation, migrations, `location.client.js`, middleware, `Dockerfile`, and `fault-injection.test.mjs` intact.
+2. Port local hardening from `CircleUp-Group-gRPC` into `feature/auth-user`:
+   - `src/grpc/grpc.auth.js`: load-time 64-hex validation, reuse check against `AUTH_SERVICE_GRPC_KEY` **and** `AUTH_SERVICE_SECRET`, exact metadata (remove `.trim()`), explicit 2-RPC allowlist, UUID & batch-size (1–100) validation, sanitized `INTERNAL` catch.
+   - `src/grpc/grpc.server.js`: Promise-returning `bindAsync`, remove deprecated `grpcServer.start()`, attach `validateUserId`/`validateUserIds`, reconcile `auth-service.key` vs `auth.key` convention.
+   - `src/server.js`: await `startGrpcServer()` before `app.listen()` and exit non-zero on failure when `AUTH_GRPC_ENABLED=true`.
+   - `src/grpc/handlers/auth.handler.js`: map `PGRST116`→`NOT_FOUND`, other errors→`INTERNAL`, deduplicate `user_ids`.
+   - `.dockerignore`: exclude `certs/` and `**/*.{key,pem,crt,csr,pfx,p12}`.
+   - `.env.example`: combine `LOCATION_SERVICE_*` / `AUTH_SERVICE_SECRET` with `AUTH_SERVICE_GRPC_KEY`.
+3. Add `services/auth-user-service/tests/grpc-auth.test.mjs` alongside `fault-injection.test.mjs`.
+4. Confirm `100.89.84.72:5001` vs `127.0.0.1:5001` binding and whether `certs/auth.crt` should remain tracked.
+5. Keep `AUTH_GRPC_ENABLED=false` in shared `docker-compose.yml` until live Group↔Auth TLS Docker verification passes.
+
+---
+
+## 3. Task 3 & Task 4 — Media v3 Build & Isolated Live Docker Verification
+
+### Image Build & Security Inspection
+- Built **`circleup-media-service:grpc-tls-v3`** (`bc88a58224b5`) from `services/media-service`.
+- Untouched existing images: `circleup-media-service:grpc-tls-v2` (`c6336f35df78`), `circleup-team-media-service:latest` (`67d4805101eb`).
+- Untouched running container: `circleup-team-media-service-1`.
+- Excluded-file scan inside image `/app` (outside `node_modules`): **0** matches for `.env*`, `certs`, `*.key`, `*.pem`, `*.crt`, `*.csr`, `*.pfx`, `*.p12`.
+- Security markers verified inside image:
+  - `ALLOWED_METHODS`: present (2 occurrences) in `/app/src/grpc/grpc.auth.js`.
+  - `"Media operation failed"`: present (9 occurrences) in `/app/src/grpc/mediaServer.js`.
+  - `"Media not found in this group"`: present (1 occurrence) in `/app/src/grpc/mediaServer.js`.
+  - `await startMediaGrpcServer`: present (1 occurrence) in `/app/src/server.js`.
+
+### Shared Cert & CA Verification (Public Metadata Only)
+- `AppData/Local/CircleUp/media-integration-tls/media.crt`: `CN=media-service`, `SAN=DNS:media-service`, issuer `CircleUp Development Root CA`, valid `2026-12-24 05:40:45 GMT` to `2027-03-24 05:40:45 GMT`.
+- Root CA SHA-256 fingerprint matches identically across `media-integration-tls/circleup-ca.pem`, `group-tls/circleup-ca.pem`, and `services/media-service/certs/circleup-ca.pem` (`EA:6E:76:49:...:A0:F9:CF`; file hash difference in repo copy is line endings only).
+
+### Isolated Live Docker Test Results (`22/22` passed; empty-UUID fixture)
+- Temporary network: `circleup-media-verify-net` (removed after test).
+- Temporary server: `circleup-media-verify-srv` (`circleup-media-service:grpc-tls-v3`, aliases `media-service` and `wrong-media-host`, removed after test).
+- Temporary client: `circleup-group-verify-cli` (`circleup-group-service:grpc-auth-v2` with local `media.client.js`, `peer.client.js`, `proto/media.proto` mounted read-only, auto-removed).
+- Read-only Supabase data probe: `media` had 10 rows — **0 UUID rows** (`group_id`: 9 × length-6 strings, 1 × length-8 string; `uploaded_by`: 9 × length-5 strings, 1 × length-7 string); `group_profile_media` had **0 rows**.
+- Passed checks:
+  - `GetGroupStorageUsage`, `GetGroupMediaCount`, `GetGroupMediaSummary`, `GetMemberStorageUsage`, `GetGroupMedia`, `GetGroupProfileMedia` (all returned consistent empty results from live Supabase for a valid random UUID).
+  - TLS hostname mismatch (`wrong-media-host:50054`) rejected (`UNAVAILABLE`).
+  - Untrusted CA rejected (`UNAVAILABLE`).
+  - Missing/wrong/malformed/reused-direction (`MEDIA_SERVICE_GRPC_KEY`) keys, wrong identities (`media-service`, `auth-user-service`, `location-service`), and duplicate `x-service-name`/`x-service-key` metadata rejected (`UNAUTHENTICATED`).
+  - Invalid `group_id`, invalid `user_id` (`GetMemberStorageUsage`), and invalid `media_id` (`UpdateGroupProfileMedia`, blocked before DB) rejected (`INVALID_ARGUMENT`).
+  - Unknown RPC `/media.MediaService/NonExistentRpc` rejected (`UNIMPLEMENTED`).
+- **Skipped intentionally on shared DB**: `DeleteGroupMedia`, valid `UpdateGroupProfileMedia`, `DeleteGroupProfileMedia` (covered for middleware/auth/UUID/routing in `services/media-service/tests/grpc-auth.test.mjs`).
+- **Remaining live requirement**: Verify the 6 read-only RPCs against a UUID-backed test group/member with an uploaded image, thumbnail, and `group_profile_media` row, and verify the 3 mutation RPCs against a disposable Supabase DB + storage fixture.
+
+---
+
+## 4. Task 5 — Cross-Service Security Review
+
+### A. Directional Service-Key Uniqueness Audit (SHA-256 Hash Comparison Only; Zero Secrets Exposed)
+
+Checked across `services/{auth-user,group,location,media}-service/.env`:
+- All 6 directional keys in `group-service/.env` are valid 64-hex values and **mutually distinct**.
+- Confirmed matching pairs:
+  - `group-service:MEDIA_SERVICE_GRPC_KEY` == `media-service:MEDIA_SERVICE_GRPC_KEY`
+  - `group-service:GROUP_TO_LOCATION_GRPC_KEY` == `location-service:GROUP_TO_LOCATION_GRPC_KEY`
+  - `group-service:LOCATION_SERVICE_GRPC_KEY` == `location-service:LOCATION_SERVICE_GRPC_KEY`
+  - `group-service:GROUP_TO_MEDIA_GRPC_KEY` == `media-service:GROUP_TO_MEDIA_GRPC_KEY`
+- Keys present only in `group-service/.env` (missing in local worktree peer `.env`):
+  - `group-service:AUTH_SERVICE_GRPC_KEY`
+  - `group-service:GROUP_TO_AUTH_GRPC_KEY`
+- `location-service:GROUP_SERVICE_KEY` is empty (unused legacy var). `AUTH_SERVICE_SECRET` is not set in local `CircleUp-Group-gRPC` `.env` files.
+- **No keys rotated.**
+
+### B. Code-Level Key Validation Gaps
+
+1. **Group Service (`services/group-service/src/grpc/grpc.keys.js`, `grpc.auth.js`, `peer.client.js`, `location.client.js`, `locationCleanup.js`) — RESOLVED**:
+   - Extracted shared constant-time 64-hex validation and cross-direction uniqueness helper `grpc.keys.js`.
+   - `grpc.auth.js` now checks `MEDIA_SERVICE_GRPC_KEY`, `LOCATION_SERVICE_GRPC_KEY`, and `AUTH_SERVICE_GRPC_KEY` against all 5 other directional keys at startup.
+   - `peer.client.js` and `location.client.js` validate 64-hex format and cross-direction uniqueness on every call; `location.client.js` also rejects JWTs containing whitespace or commas.
+   - `locationCleanup.js` validates `GROUP_TO_LOCATION_GRPC_KEY` at startup.
+   - Minor note: `grpc.auth.js` retains `.trim()` on metadata values for backward compatibility; Media and Auth enforce exact untrimmed values.
+2. **Location Service (`services/location-service/src/grpc/location.server.js`)**:
+   - **Gap**: `verifyServiceKey` compares raw UTF-8 bytes without validating 64-hex format or case-insensitivity.
+   - **Gap**: No startup reuse check comparing `AUTH_SERVICE_SECRET`, `GROUP_TO_LOCATION_GRPC_KEY`, and `LOCATION_SERVICE_GRPC_KEY`.
+   - **Gap**: `startLocationGrpcServer()` checks `!AUTH_SERVICE_SECRET && !GROUP_TO_LOCATION_GRPC_KEY` (allows silent partial startup if one is missing).
+3. **Media Service (`services/media-service/src/grpc/grpc.auth.js`, `Dockerfile`)**:
+   - `GROUP_TO_MEDIA_GRPC_KEY` vs `MEDIA_SERVICE_GRPC_KEY` reuse check is strong (case-insensitive `timingSafeEqual`).
+   - Minor note: `Dockerfile` runs as `root` (unlike Group's `USER node`) and `COPY . .` copies `tests/` into the image.
+4. **Auth Service (`33f08b5` vs local)**:
+   - Local `grpc.auth.js` checks `GROUP_TO_AUTH_GRPC_KEY` vs `AUTH_SERVICE_GRPC_KEY`.
+   - When merging with `33f08b5`, also check uniqueness against `AUTH_SERVICE_SECRET`.
+
+### C. Proposed Fix for Media Developer — `getGroupMediaCount` Error Swallowing
+
+In [services/media-service/src/services/mediaService.js](file:///c:/Users/madhusuthanan/OneDrive/Desktop/CircleUp-Group-gRPC/services/media-service/src/services/mediaService.js#L254-L273), `getGroupMediaCount` logs Supabase errors (including full stack/details) and silently returns `0` (`return count ?? 0;`). That causes `GetGroupMediaCount` and `GetGroupMediaSummary` to report `0` media items during a database outage instead of returning `INTERNAL`, making groups appear empty and risking bad quota/UI decisions.
+
+**Not modified in this worktree** (preserving Media owner's business logic). Proposed patch for Media owner:
+
+```js
+export const getGroupMediaCount = async (groupId) => {
+    const { count, error } = await supabase
+        .from("media")
+        .select("*", { count: "exact", head: true })
+        .eq("group_id", groupId);
+
+    if (error) {
+        console.error("Supabase Count Query Error:", {
+            name: error.name,
+            code: error.code,
+            status: error.status
+        });
+        throw new Error(error.message);
+    }
+
+    return count ?? 0;
+};
+```
+
+*(Paired with `mediaServer.js`'s sanitized `INTERNAL` response `"Media operation failed"`, database details will not leak to callers.)*
+
+---
+
+## 5. Group REST, Migrations (`001`–`014`), Cleanup & Proto Audit Summary
+
+### Canonical Proto Compatibility
+- `proto/auth.proto` == `services/auth-user-service/src/proto/auth.proto`: **Exact match**.
+- `proto/group.proto` == `services/media-service/src/proto/group.proto`: **Exact match**.
+- `proto/group.proto` == `services/location-service/src/proto/group.proto`: **Exact match**.
+- `proto/media.proto` == `services/media-service/src/proto/media.proto`: **Exact match**.
+- `proto/location.proto` vs `services/location-service/src/proto/location.proto`: **Schema-identical** (mojibake comment fixed in `proto/location.proto`; only trailing newline differs).
+- `33f08b5`'s `services/auth-user-service/src/grpc/client/location.proto`: **Wire-compatible subset** for `StopUserLocationSharing` (risk of future drift).
+
+### Group REST Authorization & Incomplete Requirements
+- **Verified (`tests/rest-auth.test.mjs`, 5/5 passing)**: All **18** protected routes across `group.routes.js` (10), `groupSettings.routes.js` (3), and `invitation.routes.js` (5) require verified Supabase JWTs (`401` missing/malformed/invalid, `503` Auth outage), derive actor ID exclusively from `req.user.id`, and reject unknown fields on `PATCH /api/groups/:groupId`.
+- **Resolved Group findings (2026-12-24, verified in `group-hardening.test.mjs` — 64/64 total tests passing)**:
+  - `src/middleware/error.middleware.js` implemented & registered in `app.js` (JSON `400`/`413`/`415`/sanitized `500`).
+  - `description` capped at `500` chars across `createGroup` and `updateGroup` (ADR-010).
+  - `group.controller.js`, `invitation.controller.js`, and `groupSettings.controller.js` log only `{ name, code }` on `500`s.
+  - `invitation.service.js` uses word-bounded `isDuplicatePendingInvitationError` across `constraint`/`message`/`details`.
+  - `locationCleanup.js` routes unsupported operations to `review_location_cleanup` (proposed additive migration `015_location_cleanup_review.sql`, ADR-011) with safe fallback if `015` is not installed.
+- **Remaining deferred findings (not changed here)**:
+  - `group_features` and `group_rules.max_image_bytes` (migration 013) have no REST admin endpoints yet.
+  - `getGroupMembers` returns membership rows only (no Auth profile enrichment until `33f08b5` reconciliation).
+
+### Migrations (`001`–`014`) & Repository Consistency
+- All table/column/RPC/parameter names match JS repositories and `locationCleanup.js`.
+- Minor findings:
+  - Migration `006`: `expire_previous_invitation()` omits explicit `REVOKE ALL ON FUNCTION ... FROM PUBLIC, anon, authenticated`.
+  - Migration `012` vs `013`: `012` returns `limit_bytes`/`used_bytes` as JSON numbers (safe up to `9007199254740991`) and returns `GROUP_NOT_FOUND` (mapped to `NOT_FOUND` in gRPC); `013` casts limits to `::TEXT`, requires `max_image_bytes >= 1`, and returns `null` (mapped to `PERMISSION_DENIED` in gRPC).
+  - Migration `014` + `locationCleanup.js`: `locationCleanup.js` retries unknown `job.operation` values 8× instead of routing to `review`; no outbox retention/pruning or monitoring endpoint exists yet; rejoin-during-RPC race still requires Location membership-generation enforcement before production.
+  - **Future Media deletion workflow (design only — `DeleteGroupMedia` stays disconnected)**: Mirror migration 014 with a dedicated `media_cleanup_outbox` table + `AFTER DELETE ON group_service.groups` trigger + separate worker process + idempotent `DeleteGroupMedia` retries + monitoring/retention, tested first against a disposable Supabase DB & bucket (see [docs/MEDIA_FIXTURE_PLAN.md](MEDIA_FIXTURE_PLAN.md)).

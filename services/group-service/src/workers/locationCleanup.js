@@ -1,56 +1,113 @@
 import 'dotenv/config';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import supabase from '../config/supabase.js';
 import { deleteGroupLocationData, stopMemberLocation } from '../grpc/location.client.js';
 import { getLocationClient } from '../grpc/location.config.js';
+import { assertDistinctHexKey } from '../grpc/grpc.keys.js';
 
-const timeout = Number(process.env.LOCATION_GRPC_TIMEOUT_MS || 10000);
-if (!(timeout > 0 && timeout <= 30000) || !process.env.GROUP_TO_LOCATION_GRPC_KEY?.trim()) {
-    throw new Error('Check Location service key and timeout (1 to 30000 ms)');
-}
-const client = getLocationClient();
-let stopping = false;
-for (const signal of ['SIGINT', 'SIGTERM']) {
-    process.on(signal, () => { stopping = true; });
+const SUPPORTED_OPERATIONS = new Set(['StopMemberLocation', 'DeleteGroupLocationData']);
+
+function isMissingRpcError(error) {
+    return error?.code === 'PGRST202' || error?.code === '42883';
 }
 
-async function rpc(name, args) {
-    const { data, error } = await supabase.rpc(name, args).abortSignal(AbortSignal.timeout(8000));
-    if (error) throw error;
-    return data;
-}
+export async function processCleanupJob(job, deps = {}) {
+    const rpcFn = deps.rpc;
+    const stopMember = deps.stopMemberLocation ?? stopMemberLocation;
+    const deleteGroup = deps.deleteGroupLocationData ?? deleteGroupLocationData;
+    const logger = deps.logger ?? console;
 
-console.log('Location cleanup worker started');
-try {
-    while (!stopping) {
+    if (!SUPPORTED_OPERATIONS.has(job?.operation)) {
+        logger.warn('Unsupported location cleanup operation', job?.id);
         try {
-            const [job] = await rpc('claim_location_cleanup', {});
-            if (!job) {
-                await sleep(2000);
-                continue;
-            }
-            let ok = false;
-            try {
-                let result;
-                if (job.operation === 'StopMemberLocation') {
-                    result = await stopMemberLocation(job.group_id, job.user_id);
-                } else if (job.operation === 'DeleteGroupLocationData') {
-                    result = await deleteGroupLocationData(job.group_id);
-                }
-                ok = result?.success === true;
-            } catch (err) {
-                console.warn('Location RPC failed', job.id, err.code);
-            }
-            const saved = await rpc('finish_location_cleanup', {
-                p_id: job.id, p_lease: job.lease_token, p_ok: ok
+            const reviewed = await rpcFn('review_location_cleanup', {
+                p_id: job.id,
+                p_lease: job.lease_token,
+                p_reason: 'unsupported_operation'
             });
-            console.log(job.id, !saved ? 'lease lost' : ok ? 'done' :
-                job.attempts >= 8 ? 'failed' : 'retry scheduled');
+            const status = reviewed ? 'review' : 'lease lost';
+            logger.log(job.id, status);
+            return status;
         } catch (err) {
-            console.error('Outbox database request failed', err?.code);
-            await sleep(5000);
+            if (!isMissingRpcError(err)) {
+                throw err;
+            }
+            logger.warn('review_location_cleanup RPC not installed; apply migration 015_location_cleanup_review.sql');
+            const saved = await rpcFn('finish_location_cleanup', {
+                p_id: job.id,
+                p_lease: job.lease_token,
+                p_ok: false
+            });
+            const status = !saved ? 'lease lost' : job.attempts >= 8 ? 'failed' : 'retry scheduled';
+            logger.log(job.id, status);
+            return status;
         }
     }
-} finally {
-    client.close();
+
+    let ok = false;
+    try {
+        let result;
+        if (job.operation === 'StopMemberLocation') {
+            result = await stopMember(job.group_id, job.user_id);
+        } else {
+            result = await deleteGroup(job.group_id);
+        }
+        ok = result?.success === true;
+    } catch (err) {
+        logger.warn('Location RPC failed', job.id, err?.code);
+    }
+
+    const saved = await rpcFn('finish_location_cleanup', {
+        p_id: job.id,
+        p_lease: job.lease_token,
+        p_ok: ok
+    });
+    const status = !saved ? 'lease lost' : ok ? 'done' : job.attempts >= 8 ? 'failed' : 'retry scheduled';
+    logger.log(job.id, status);
+    return status;
+}
+
+async function runWorker() {
+    const timeout = Number(process.env.LOCATION_GRPC_TIMEOUT_MS || 10000);
+    if (!(timeout > 0 && timeout <= 30000)) {
+        throw new Error('Check Location service key and timeout (1 to 30000 ms)');
+    }
+    assertDistinctHexKey('GROUP_TO_LOCATION_GRPC_KEY', process.env.GROUP_TO_LOCATION_GRPC_KEY, { required: true });
+
+    const client = getLocationClient();
+    let stopping = false;
+    for (const signal of ['SIGINT', 'SIGTERM']) {
+        process.on(signal, () => { stopping = true; });
+    }
+
+    async function rpc(name, args) {
+        const { data, error } = await supabase.rpc(name, args).abortSignal(AbortSignal.timeout(8000));
+        if (error) throw error;
+        return data;
+    }
+
+    console.log('Location cleanup worker started');
+    try {
+        while (!stopping) {
+            try {
+                const [job] = await rpc('claim_location_cleanup', {});
+                if (!job) {
+                    await sleep(2000);
+                    continue;
+                }
+                await processCleanupJob(job, { rpc });
+            } catch (err) {
+                console.error('Outbox database request failed', err?.code);
+                await sleep(5000);
+            }
+        }
+    } finally {
+        client.close();
+    }
+}
+
+const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+if (isMain) {
+    await runWorker();
 }

@@ -64,4 +64,13 @@ export async function getGroupStorage(
     }
 
     return data;
-}   
+}
+
+export async function getGroupRules(groupId, userId) {
+    const { data, error } = await supabase.rpc("get_group_rules", {
+        p_group_id: groupId,
+        p_actor_id: userId
+    });
+    if (error) throw error;
+    return data;
+}
