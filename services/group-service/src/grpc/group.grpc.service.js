@@ -225,74 +225,45 @@ export async function getStorageLimit(
 // 5. CHECK FEATURE ENABLED
 // ==========================================
 
-export async function checkFeatureEnabled(
-    groupId,
-    userId,
-    feature
-) {
+const featureKey = /^[A-Z][A-Z0-9_]{0,63}$/;
 
-    validateUUID(groupId, "group ID");
-    validateUUID(userId, "user ID");
-
-    if (
-        typeof feature !== "string" ||
-        !feature.trim()
-    ) {
-        throw createGrpcError(
-            "Feature name is required",
-            grpc.status.INVALID_ARGUMENT
-        );
+export async function checkFeatureEnabled(groupId, userId, feature) {
+    const name = typeof feature === "string" ? feature.trim() : "";
+    if (!/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(name)) {
+        throw createGrpcError("Invalid feature name", grpc.status.INVALID_ARGUMENT);
     }
-
-    const membership =
-        await groupGrpcRepository.findGroupMembership(
-            groupId,
-            userId
-        );
-
-    if (!membership) {
-        throw createGrpcError(
-            "Group access denied",
-            grpc.status.PERMISSION_DENIED
-        );
-    }
-
-    // Pending admin feature configuration
-    throw createGrpcError(
-        "Feature configuration is not available",
-        grpc.status.UNIMPLEMENTED
-    );
+    const { features } = await getGroupRules(groupId, userId);
+    return { enabled: features[name.toUpperCase()] === true };
 }
 
-
-// ==========================================
-// 6. GET GROUP RULES
-// ==========================================
-
-export async function getGroupRules(
-    groupId,
-    userId
-) {
-
+// Migration 013 checks membership and reads both limits in one database call.
+export async function getGroupRules(groupId, userId) {
     validateUUID(groupId, "group ID");
     validateUUID(userId, "user ID");
-
-    const membership =
-        await groupGrpcRepository.findGroupMembership(
-            groupId,
-            userId
-        );
-
-    if (!membership) {
-        throw createGrpcError(
-            "Group access denied",
-            grpc.status.PERMISSION_DENIED
-        );
+    const row = await groupGrpcRepository.getGroupRules(groupId, userId);
+    if (row === null) {
+        throw createGrpcError("Group access denied", grpc.status.PERMISSION_DENIED);
     }
-
-    // Pending admin rules configuration
-    throw createGrpcError(
-        "Group rules configuration is not available",
-        grpc.status.UNIMPLEMENTED
-    );
+    if (row?.group_id !== groupId.toLowerCase() ||
+        !row.features || typeof row.features !== "object" || Array.isArray(row.features)) {
+        throw new Error("Invalid group rules response");
+    }
+    const features = Object.create(null);
+    for (const [key, value] of Object.entries(row.features)) {
+        if (!featureKey.test(key) || typeof value !== "boolean") {
+            throw new Error("Invalid group feature");
+        }
+        features[key] = value;
+    }
+    const result = { group_id: row.group_id, features };
+    for (const field of ["max_image_bytes", "limit_bytes"]) {
+        const value = row[field];
+        if (value == null) continue;
+        if (typeof value !== "string" || !/^(0|[1-9][0-9]{0,18})$/.test(value) ||
+            BigInt(value) > 9223372036854775807n || (field === "max_image_bytes" && value === "0")) {
+            throw new Error("Invalid group limit");
+        }
+        result[field] = value;
+    }
+    return result;
 }

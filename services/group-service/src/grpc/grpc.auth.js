@@ -1,8 +1,11 @@
 import "dotenv/config";
 
-import { timingSafeEqual } from "node:crypto";
-
 import { grpc } from "./grpc.config.js";
+
+import {
+    assertDistinctHexKey,
+    verifyHexKey as verifyServiceKey
+} from "./grpc.keys.js";
 
 import supabaseAuth from "../config/supabaseAuth.js";
 
@@ -11,35 +14,21 @@ import supabaseAuth from "../config/supabaseAuth.js";
 // 1. LOAD INTERNAL SERVICE KEYS
 // ==========================================
 
-const mediaServiceKey =
-    process.env.MEDIA_SERVICE_GRPC_KEY;
+const mediaServiceKey = assertDistinctHexKey(
+    "MEDIA_SERVICE_GRPC_KEY",
+    process.env.MEDIA_SERVICE_GRPC_KEY,
+    { required: true }
+);
 
-const locationServiceKey =
-    process.env.LOCATION_SERVICE_GRPC_KEY;
+const locationServiceKey = assertDistinctHexKey(
+    "LOCATION_SERVICE_GRPC_KEY",
+    process.env.LOCATION_SERVICE_GRPC_KEY
+);
 
-if (
-    !mediaServiceKey ||
-    !/^[a-fA-F0-9]{64}$/.test(mediaServiceKey)
-) {
-    throw new Error(
-        "MEDIA_SERVICE_GRPC_KEY is missing or invalid"
-    );
-}
-
-if (
-    locationServiceKey !== undefined &&
-    (
-        !/^[a-fA-F0-9]{64}$/.test(locationServiceKey) ||
-        verifyServiceKey(
-            locationServiceKey,
-            mediaServiceKey
-        )
-    )
-) {
-    throw new Error(
-        "LOCATION_SERVICE_GRPC_KEY must be a distinct 64-character hex key"
-    );
-}
+const authServiceKey = assertDistinctHexKey(
+    "AUTH_SERVICE_GRPC_KEY",
+    process.env.AUTH_SERVICE_GRPC_KEY
+);
 
 
 // ==========================================
@@ -76,33 +65,7 @@ function getMetadataValue(call, key) {
 
 
 // ==========================================
-// 4. SECURELY COMPARE SERVICE KEYS
-// ==========================================
-
-function verifyServiceKey(receivedKey, expectedKey) {
-
-    if (
-        !receivedKey ||
-        !/^[a-fA-F0-9]{64}$/.test(receivedKey)
-    ) {
-        return false;
-    }
-
-    const receivedBuffer =
-        Buffer.from(receivedKey, "hex");
-
-    const expectedBuffer =
-        Buffer.from(expectedKey, "hex");
-
-    return timingSafeEqual(
-        receivedBuffer,
-        expectedBuffer
-    );
-}
-
-
-// ==========================================
-// 5. AUTHENTICATE INTERNAL MICROSERVICE
+// 4. AUTHENTICATE INTERNAL MICROSERVICE
 // ==========================================
 
 function authenticateService(call) {
@@ -135,7 +98,11 @@ function authenticateService(call) {
         );
 
     // Reject invalid service credentials
-    if (!isMediaService && !isLocationService) {
+    const isAuthService =
+        serviceName === "auth-user-service" &&
+        verifyServiceKey(serviceKey, authServiceKey);
+
+    if (!isMediaService && !isLocationService && !isAuthService) {
 
         throw createGrpcError(
             "Invalid service credentials",
@@ -153,6 +120,27 @@ function authenticateService(call) {
 
             throw createGrpcError(
                 "Location Service may only check membership",
+                grpc.status.PERMISSION_DENIED
+            );
+        }
+    }
+
+    if (isAuthService) {
+
+        const authAllowedMethods = new Set([
+            "CheckGroupExists",
+            "CheckMembership",
+            "CheckGroupPermission",
+            "GetStorageLimit",
+            "CheckFeatureEnabled",
+            "GetGroupRules"
+        ].map(method =>
+            `/circleup.group.v1.GroupService/${method}`
+        ));
+
+        if (!authAllowedMethods.has(call.getPath())) {
+            throw createGrpcError(
+                "Auth Service is not authorized for this method",
                 grpc.status.PERMISSION_DENIED
             );
         }
