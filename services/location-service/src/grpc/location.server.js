@@ -3,7 +3,7 @@ import grpc from '@grpc/grpc-js'
 import protoLoader from '@grpc/proto-loader'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { timingSafeEqual } from 'node:crypto'
+import { authenticateService, validateDirectionalServiceKeys } from './service-auth.js'
 
 import supabase from '../config/supabase.js'
 import { checkMembership } from './group.client.js'
@@ -36,30 +36,6 @@ const locationProto = grpc.loadPackageDefinition(
 const isValidUUID = (value) => {
     return typeof value === 'string' &&
         /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
-}
-
-// Verify service key securely
-const verifyServiceKey = (receivedKey, expectedKey) => {
-    if (typeof receivedKey !== 'string' || !expectedKey) {
-        return false
-    }
-
-    const received = Buffer.from(receivedKey)
-    const expected = Buffer.from(expectedKey)
-
-    return received.length === expected.length &&
-        timingSafeEqual(received, expected)
-}
-
-// Authenticate calling service
-const authenticateService = (call, serviceName, expectedKey) => {
-    const names = call.metadata.get('x-service-name')
-    const keys = call.metadata.get('x-service-key')
-
-    return names.length === 1 &&
-        names[0] === serviceName &&
-        keys.length === 1 &&
-        verifyServiceKey(keys[0], expectedKey)
 }
 
 // Authentication error
@@ -319,13 +295,8 @@ export const startLocationGrpcServer = async () => {
         process.env.LOCATION_GRPC_PORT || 50053
     )
 
-    // Check service authentication keys
-    if (
-        !process.env.AUTH_SERVICE_SECRET &&
-        !process.env.GROUP_TO_LOCATION_GRPC_KEY
-    ) {
-        throw new Error('Service authentication keys are missing')
-    }
+    // Fail closed if any configured direction is missing, malformed or reused.
+    validateDirectionalServiceKeys(process.env)
 
     // Load TLS private key
     const privateKey = readFileSync(
