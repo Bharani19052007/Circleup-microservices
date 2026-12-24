@@ -31,9 +31,9 @@ Last updated: 2026-12-24
 - [ ] **Replace common Media container** (Owner: Ops / Media) — *Approval-gated*: Do not replace `circleup-team-media-service-1` until `media.crt`/`media.key` mount path is finalized in `docker-compose.yml` and populated-UUID testing passes.
 - [ ] **Durable `DeleteGroupMedia` cleanup workflow** (Owner: Group + Media) — Keep `media.client.js`'s `deleteGroupMedia` disconnected until an outbox/idempotent workflow (similar to migration 014) is agreed and tested against disposable data.
 
-### Auth Reconciliation (`origin/feature/auth-user` at `33f08b5`)
+### Auth Reconciliation (prior baseline `33f08b5`; current upstream Phase 1 is `4e6a1f7`)
 - [ ] **Reconcile Auth branch with local hardening** (Owner: Auth) — Preserve `33f08b5` account suspension/deletion/reactivation, last-admin migrations `001`/`002`, `location.client.js`, `authorizeAccountAction.js`, `authorizeAdmin.js`, `errors.js`, and `fault-injection.test.mjs`; port missing security hardening listed in [docs/INTEGRATION.md](INTEGRATION.md).
-- [ ] **Verify Auth TLS cert mount & key filename consistency** (Owner: Auth + Ops) — Align `auth-service.key` (`33f08b5`) vs `auth.key` (local `.env.example`), move Auth REST bind from `100.89.84.72:5001` back to `127.0.0.1:5001` (or approve explicitly), and remove committed `services/auth-user-service/certs/auth.crt` if unintentional.
+- [ ] **Verify Auth TLS cert mount & key filename consistency** (Owner: Auth + Ops) — Align `auth-service.key` (`33f08b5`) vs `auth.key` (local `.env.example`), move Auth REST bind from non-loopback `<TAILSCALE_IP>:5001` back to `127.0.0.1:5001` (or approve explicitly), and remove committed `services/auth-user-service/certs/auth.crt` if unintentional.
 - [ ] **Populate Auth `.env` keys in target environment & run live Group→Auth Docker test** (Owner: Auth + Group) — `CircleUp-Group-gRPC/services/auth-user-service/.env` currently lacks `GROUP_TO_AUTH_GRPC_KEY`, `AUTH_SERVICE_GRPC_KEY`, `AUTH_SERVICE_SECRET`, and TLS config. Keep `AUTH_GRPC_ENABLED=false` until verified.
 
 ### Cross-Service Code Hardening (Proposed — Do Not Apply Silently)
@@ -57,7 +57,6 @@ Last updated: 2026-12-24
 ### Git / Release
 - [x] **PR #18 merged to `origin/develop` (`0bd7153`)** — Contains the initial 7 Group-only commits (`66fc9e7`–`9608da2`).
 - [x] **PR #19 merged to `origin/develop` (`8369cc8`)** — Contains Location hardening `370dea6`.
-- [x] **Follow-up Group commits pushed (`845b4a8`, `f812f9b`)** — Verified **48/48** Group-only + **10/10** Location unit on `8369cc8`; **70/70** full suite.
-- [ ] **Open follow-up PR (`develop...feature/group-grpc-integration`)** — Ready for creation via GitHub UI (`gh` CLI unavailable; do not merge without approval).
-- [x] **4-service integration test environment, migration/fixture & acceptance matrix plans** — Created [docs/INTEGRATION_TEST_ENVIRONMENT.md](INTEGRATION_TEST_ENVIRONMENT.md) and [docs/ACCEPTANCE_TEST_MATRIX.md](ACCEPTANCE_TEST_MATRIX.md) (local uncommitted planning docs; no resources provisioned, no migrations applied).
-- [ ] **Pending approvals / checkpoints** — Auth Phase 2 commit + fresh `AUTH_TO_GROUP_GRPC_KEY`, Option B test environment provisioning, missing SQL DDL exports (Auth base `profiles`, Location, Media), migration `015` application, cross-laptop firewall/port exposure, Media `getGroupMediaCount` fix, `DeleteGroupMedia` outbox design, and common container cutovers.
+- [x] **Follow-up Group PR #20 merged to `origin/develop` (`5f688d4`)** — Contains `845b4a8`, `f812f9b`, and `f72e67a`.
+- [x] **Shared-fixture strategy pivot & read-only DB inventory** — Cancelled dedicated hosted project; preserved dedicated-project blocklists; created default-deny shared-fixture validator/harnesses/Compose (cleanup worker disabled by default); verified all 4 services share the same Supabase project and captured baseline counts (`PGRST106` blocks catalog metadata; SQL owner queries provided in [docs/SHARED_FIXTURE_PLAN.md](SHARED_FIXTURE_PLAN.md)).
+- [ ] **Pending external blockers / approvals** — DB-owner catalog SQL export, Location `services/location-service/docs/*` push, Media schema/error-handling/REST auth PRs, Auth `4e6a1f7` fixes (`withMediaServiceAuth`, `auth.proto`, `.env.example`, trimming) + Phase 2 + fresh `AUTH_TO_GROUP_GRPC_KEY`, explicit write/destructive fixture run approvals, migration `015` (isolated only), and common cleanup worker isolation before any deletion-triggering tests.

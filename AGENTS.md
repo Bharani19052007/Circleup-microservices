@@ -63,9 +63,10 @@ node --test services/group-service/tests/grpc-contract.test.mjs services/group-s
 node --test services/group-service/tests/grpc-contract.test.mjs services/group-service/tests/grpc-keys.test.mjs services/group-service/tests/rest-auth.test.mjs services/group-service/tests/group-hardening.test.mjs services/group-service/tests/media-client-integration.test.mjs services/media-service/tests/grpc-auth.test.mjs services/auth-user-service/tests/grpc-auth.test.mjs
 ```
 
-Current verified baseline (2026-12-24; PR #18 merged `0bd7153`, PR #19 Location merged `8369cc8`):
+Current verified baseline (2026-12-24; PR #18 merged `0bd7153`, PR #19 Location merged `8369cc8`, PR #20 follow-up merged `5f688d4`):
 - Group-only automated tests (verified standalone on `origin/develop` `8369cc8` with follow-up files): **48/48 passing** (Group contract: 34, Group keys incl. `AUTH_TO_GROUP_GRPC_KEY` alias/conflict: 5, Group REST auth: 5, Group hardening: 4). Location `service-auth.test.mjs` on `8369cc8`: **10/10 passing**.
-- Follow-up Group commits `845b4a8` + `f812f9b` pushed to `origin/feature/group-grpc-integration` (awaiting new follow-up PR to `develop`; PR #18 is already merged).
+- All 3 follow-up Group commits (`845b4a8`, `f812f9b`, `f72e67a`) are **merged into `origin/develop` via PR #20 (`5f688d4`)**.
+- Integration strategy updated: dedicated hosted Supabase test project **cancelled**; using existing CircleUp Supabase project with strictly controlled disposable fixtures ([docs/SHARED_FIXTURE_PLAN.md](docs/SHARED_FIXTURE_PLAN.md)).
 - Full cross-service loopback TLS / HTTP suite: **70/70 passing** (adds `media-client-integration.test.mjs`: 5, Media auth: 8, Auth auth: 9).
 - Location `370dea6` unit tests (`service-auth.test.mjs`): **10/10 passing**; isolated Group–Location Docker TLS test (`circleup-group-service:grpc-hardened-v1` ↔ `circleup-location-service:370dea6-test`, real TLS/keys, **mocked** Supabase/JWT): **22/22 passing** (1 fail-closed startup check + 21 test-driver checks across all 5 RPCs).
 - Isolated Group Docker image (`circleup-group-service:grpc-hardened-v2`, `e437f34bb565`): verified non-root `node`, zero secrets/env/certs inside, conflicting alias rejected on startup, `GET /health` `200`, Auth 6/6 RPCs over TLS (mock Supabase), Media/Location authz preserved, TLS hostname mismatch rejected.
@@ -82,7 +83,8 @@ Current verified baseline (2026-12-24; PR #18 merged `0bd7153`, PR #19 Location 
 - [docs/INTEGRATION.md](docs/INTEGRATION.md) — Integration matrix, Auth `33f08b5` compatibility report, live test report, and security review
 - [docs/DECISIONS.md](docs/DECISIONS.md) — Architecture & integration decisions (ADRs)
 - [docs/MEDIA_FIXTURE_PLAN.md](docs/MEDIA_FIXTURE_PLAN.md) — Disposable Media DB/storage fixture plan (awaiting approval)
-- [docs/INTEGRATION_TEST_ENVIRONMENT.md](docs/INTEGRATION_TEST_ENVIRONMENT.md) — Four-service test environment comparison, migration/fixture plan, and migration `015` verification plan
+- [docs/INTEGRATION_TEST_ENVIRONMENT.md](docs/INTEGRATION_TEST_ENVIRONMENT.md) — Prior environment comparison (dedicated hosted project **cancelled**; see `SHARED_FIXTURE_PLAN.md`)
+- [docs/SHARED_FIXTURE_PLAN.md](docs/SHARED_FIXTURE_PLAN.md) — Active shared-fixture safety plan, read-only DB inventory (`PGRST106` SQL queries), Location proposal review, and side-effect classifications
 - [docs/ACCEPTANCE_TEST_MATRIX.md](docs/ACCEPTANCE_TEST_MATRIX.md) — Unified Auth/Group/Location/Media acceptance test matrix
 - [docs/AUTH_PROPOSED_CHANGES.md](docs/AUTH_PROPOSED_CHANGES.md) — Non-applied hardening proposal for Auth `33f08b5`
 - [docs/DIFF_SUMMARY.md](docs/DIFF_SUMMARY.md) — Focused Group-owned vs cross-service diff summaries

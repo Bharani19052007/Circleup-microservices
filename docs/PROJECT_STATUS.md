@@ -1,8 +1,8 @@
 # Project Status — CircleUp-Group-gRPC
 
 Last updated: 2026-12-24
-Branch: `feature/group-grpc-integration` @ `f812f9b` (PR #18 merged `0bd7153`, PR #19 Location merged `8369cc8`)
-Working tree: Follow-up commits `845b4a8` + `f812f9b` pushed; local planning docs updated (uncommitted). 17 cross-service Auth/Media/`media-client-integration.test.mjs` files preserved untouched.
+Branch: `feature/group-grpc-integration` @ `f72e67a` (PR #18 `0bd7153`, PR #19 `8369cc8`, and PR #20 `5f688d4` ALL merged to `origin/develop`)
+Working tree: Active shared-fixture plan & status updates (uncommitted). 17 cross-service Auth/Media/`media-client-integration.test.mjs` files preserved untouched.
 
 ## Executive Summary
 
@@ -17,8 +17,8 @@ Working tree: Follow-up commits `845b4a8` + `f812f9b` pushed; local planning doc
 | Media mutation RPCs (`DeleteGroupMedia`, `UpdateGroupProfileMedia`, `DeleteGroupProfileMedia`) | **NOT LIVE-TESTED** | Intentionally skipped against shared DB. Middleware/auth/UUID/routing covered by automated loopback TLS tests only. |
 | Auth `origin/feature/auth-user` (`4e6a1f7` Phase 1) | **PHASE 1 PUSHED (2 bugs found); Phase 2 pending** | `4e6a1f7` adds `server.js` fail-closed startup, pairwise key checks (incl. `MEDIA_TO_AUTH_GRPC_KEY`), and `GetUserDetails`/`CheckUserStatus` handlers — **but** omits `withMediaServiceAuth` export from `grpc.auth.js` (startup crash!) and omits both RPCs from `src/proto/auth.proto`. No Auth-to-Group client yet (Phase 2 pending); fresh `AUTH_TO_GROUP_GRPC_KEY` not yet received. |
 | Cross-service security review | **COMPLETE** | All 6 configured directional keys in `group-service/.env` are unique 64-hex values; matching pairs confirmed in Media and Location `.env`. Code-level key-reuse gaps and Media `getGroupMediaCount` error-swallowing bug documented with proposed fixes. |
-| PR #18, PR #19 & follow-up PR | **PR #18 & #19 MERGED; follow-up PR ready** | PR #18 merged `66fc9e7`–`9608da2` at `0bd7153`; PR #19 merged Location `370dea6` at `8369cc8`. Follow-up Group commits `845b4a8` + `f812f9b` are pushed on `feature/group-grpc-integration` (verified **48/48** Group-only + **10/10** Location unit on `8369cc8`, **70/70** full, secret scan clean). New follow-up PR URL ready (`gh` CLI unavailable). |
-| Integration test environment & matrix | **PLANNED (no resources provisioned)** | Evaluated single Free-tier hosted project `CircleUp-Integration-Test` (\$0/mo) as technically compatible for disposable synthetic testing (with logical-only RLS caveat and 7-day pause; local laptop has **15.8 GB total / 2.9 GB free RAM**). See [docs/INTEGRATION_TEST_ENVIRONMENT.md](INTEGRATION_TEST_ENVIRONMENT.md) and [docs/ACCEPTANCE_TEST_MATRIX.md](ACCEPTANCE_TEST_MATRIX.md). |
+| PR #18, PR #19 & PR #20 | **ALL MERGED (`5f688d4`)** | PR #18 merged `66fc9e7`–`9608da2` (`0bd7153`); PR #19 merged Location `370dea6` (`8369cc8`); PR #20 merged Group follow-ups `845b4a8`, `f812f9b`, `f72e67a` (`5f688d4`). |
+| Integration test strategy & DB inventory | **EXISTING DB SELECTED; READ-ONLY INVENTORY DONE** | Dedicated hosted project **cancelled**. All 4 services verified on the same existing Supabase project (`profiles=15`, `groups=4`, `group_members=5`, `invitations=13`, `outbox=3 [pending=0]`, `live_locations=2`, `pins=1`, `media=10 [uuid_ids=10, uuid_group_ids=0, uuid_uploaded_by=0]`, `group_profile_media=0`, private bucket `circle-up`). Catalog metadata returned `PGRST106`. See [docs/SHARED_FIXTURE_PLAN.md](SHARED_FIXTURE_PLAN.md). |
 | Running common Docker containers | **UNTOUCHED** | No common container was stopped, restarted, or replaced. Temporary test container `circleup-media-verify-srv` and network `circleup-media-verify-net` were removed after testing. |
 
 ## Test Results Breakdown
