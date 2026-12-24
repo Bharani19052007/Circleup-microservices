@@ -1,0 +1,53 @@
+# Tasks — CircleUp-Group-gRPC
+
+Last updated: 2026-12-24
+
+## Completed Tasks
+
+- [x] Canonical protos added (`proto/auth.proto`, `proto/media.proto`) and Media's `group.proto` aligned.
+- [x] Group rules & feature flags RPCs (`CheckFeatureEnabled`, `GetGroupRules`) wired to migration 013 `get_group_rules`.
+- [x] Group opt-in outbound clients implemented (`peer.client.js`, `auth.client.js`, `media.client.js`).
+- [x] Group inbound `AUTH_SERVICE_GRPC_KEY` support and 6-RPC allowlist implemented and tested.
+- [x] Media client upgraded (`groupClient.js`, `groupService.js`) to `MEDIA_SERVICE_GRPC_KEY`, JWT forwarding, deadlines, and `CheckGroupExists`-only service calls.
+- [x] Media gRPC server secured with TLS, `x-service-name`/`x-service-key`, explicit 9-RPC allowlist, UUID checks, sanitized `INTERNAL` errors, `NOT_FOUND` mapping on `UpdateGroupProfileMedia`, fail-closed startup, `.env.example`, and `.dockerignore`.
+- [x] Auth gRPC server (local worktree copy) secured with TLS, `x-service-name`/`x-service-key`, explicit 2-RPC allowlist, UUID & batch-size (1–100) validation, sanitized `INTERNAL` errors, `PGRST116`→`NOT_FOUND`, `user_ids` deduplication, fail-closed startup, `.env.example`, and `.dockerignore`.
+- [x] Automated loopback TLS tests verified: **51/51 passing** (prior checkpoint).
+- [x] Group directional key validation strengthened via shared `src/grpc/grpc.keys.js` across `grpc.auth.js`, `peer.client.js`, `location.client.js`, and `locationCleanup.js` (+ JWT whitespace/comma rejection in `location.client.js`).
+- [x] Automated Group key-validation (`grpc-keys.test.mjs`: 4/4) and REST auth/JWT (`rest-auth.test.mjs`: 5/5, all 18 protected endpoints) regression tests added; full suite now **60/60 passing**.
+- [x] Group REST, migration `001`–`014`, repository, deletion/outbox cleanup, and canonical proto compatibility audits completed (findings documented in `docs/INTEGRATION.md`).
+- [x] Disposable Media DB/storage fixture plan prepared (`docs/MEDIA_FIXTURE_PLAN.md`), Auth `33f08b5` non-applied change proposal prepared (`docs/AUTH_PROPOSED_CHANGES.md`), and focused diff summaries prepared (`docs/DIFF_SUMMARY.md`).
+- [x] Task 1: Created `AGENTS.md`, `services/group-service/AGENTS.md`, and `docs/*.md`.
+- [x] Task 2: Compared local Auth changes against `origin/feature/auth-user` (`33f08b5`, no newer commits) and documented compatibility report + proposed changes.
+- [x] Task 3: Built and verified isolated image `circleup-media-service:grpc-tls-v3` (`bc88a58224b5`) without touching `v2` or running containers; verified security markers present and secrets/certs excluded.
+- [x] Task 4 (partial — empty-UUID live path complete): Executed 22/22 passing live isolated Docker checks (`circleup-media-service:grpc-tls-v3` + actual Group `media.client.js`/`peer.client.js` + shared Root CA/certs/key) covering TLS, hostname mismatch, untrusted CA, auth/metadata/UUID/unknown-RPC rejections, and 6 read-only RPCs against live Supabase.
+- [x] Task 5: Audited directional service-key uniqueness (SHA-256 comparison, zero secrets exposed), Group/Location/Media/Auth validation logic, and Media `getGroupMediaCount` silent error bug; prepared proposed fixes without altering other developers' business logic.
+- [x] Task 6: Updated all docs with actual verified results and per-service owner reports.
+
+## Pending / Blocked Tasks
+
+### Needs Disposable Data or Approval
+- [ ] **Media populated-UUID live read test** (Owner: Media + Group) — *Blocked*: All 10 existing rows in Media's Supabase `media` table use non-UUID string IDs (`group_id` lengths 6/8, `uploaded_by` lengths 5/7) and `group_profile_media` has 0 rows. Requires either an approved UUID test fixture in a disposable DB/bucket or approved test rows before verifying non-zero totals, item mapping, thumbnails, and signed URLs live.
+- [ ] **Media mutation RPC live test** (Owner: Media + Group) — *Blocked*: `DeleteGroupMedia`, valid `UpdateGroupProfileMedia`, and `DeleteGroupProfileMedia` require an isolated disposable Supabase database & storage fixture.
+- [ ] **Replace common Media container** (Owner: Ops / Media) — *Approval-gated*: Do not replace `circleup-team-media-service-1` until `media.crt`/`media.key` mount path is finalized in `docker-compose.yml` and populated-UUID testing passes.
+- [ ] **Durable `DeleteGroupMedia` cleanup workflow** (Owner: Group + Media) — Keep `media.client.js`'s `deleteGroupMedia` disconnected until an outbox/idempotent workflow (similar to migration 014) is agreed and tested against disposable data.
+
+### Auth Reconciliation (`origin/feature/auth-user` at `33f08b5`)
+- [ ] **Reconcile Auth branch with local hardening** (Owner: Auth) — Preserve `33f08b5` account suspension/deletion/reactivation, last-admin migrations `001`/`002`, `location.client.js`, `authorizeAccountAction.js`, `authorizeAdmin.js`, `errors.js`, and `fault-injection.test.mjs`; port missing security hardening listed in [docs/INTEGRATION.md](INTEGRATION.md).
+- [ ] **Verify Auth TLS cert mount & key filename consistency** (Owner: Auth + Ops) — Align `auth-service.key` (`33f08b5`) vs `auth.key` (local `.env.example`), move Auth REST bind from `100.89.84.72:5001` back to `127.0.0.1:5001` (or approve explicitly), and remove committed `services/auth-user-service/certs/auth.crt` if unintentional.
+- [ ] **Populate Auth `.env` keys in target environment & run live Group→Auth Docker test** (Owner: Auth + Group) — `CircleUp-Group-gRPC/services/auth-user-service/.env` currently lacks `GROUP_TO_AUTH_GRPC_KEY`, `AUTH_SERVICE_GRPC_KEY`, `AUTH_SERVICE_SECRET`, and TLS config. Keep `AUTH_GRPC_ENABLED=false` until verified.
+
+### Cross-Service Code Hardening (Proposed — Do Not Apply Silently)
+- [ ] **Fix Media `getGroupMediaCount` error swallowing** (Owner: Media) — Throw database errors instead of logging and returning `0` (proposed patch in [docs/INTEGRATION.md](INTEGRATION.md)).
+- [ ] **Media REST auth + Group RPC enforcement** (Owner: Media + Group) — Add Supabase JWT middleware (confirm Auth Supabase project config for Media) and enforce Group permissions/limits/features before storage operations.
+- [ ] **Media Docker hardening** (Owner: Media) — Consider `USER node` and excluding `tests/` via `.dockerignore`.
+- [x] **Group key-reuse symmetry** (Owner: Group) — Implemented via `services/group-service/src/grpc/grpc.keys.js` across `grpc.auth.js`, `peer.client.js`, `location.client.js`, and `locationCleanup.js`.
+- [x] **Group REST hardening & cleanup worker `review` routing** (Owner: Group) — Implemented `error.middleware.js` (JSON `400`/`413`/`415`/sanitized `500`), 500-char description validation (ADR-010), sanitized `group.controller.js`/`invitation.controller.js` logging, resilient `uq_pending_group_recipient` matching, `locationCleanup.js` `review` routing + non-applied migration `015_location_cleanup_review.sql` (ADR-011), and regression suite `group-hardening.test.mjs` (**64/64 total tests passing**).
+- [x] **Canonical `location.proto` comment cleanup** (Owner: Group) — Fixed mojibake comment (`ΓÇö` → `—`); wire contract unchanged (`services/location-service/src/proto/location.proto` left untouched).
+- [x] **Fresh Group Docker image & final report** (Owner: Group) — Built `circleup-group-service:grpc-hardened-v1` (`75e19286ab2b`), passed secret-exclusion + isolated `--read-only` `/health` + malformed-JSON + unauth + `:50052` probes; wrote [docs/GROUP_SERVICE_REPORT.md](GROUP_SERVICE_REPORT.md).
+- [x] **Final code review, test decoupling, migration 015 audit & local commit prep** (Owner: Group) — Split Media-client assertions into untracked `media-client-integration.test.mjs` (0 assertions lost); verified **47/47** Group-only on `origin/develop` (`b7fe882`) and **69/69** full suite; added explicit `REVOKE`/`GRANT` on `claim_location_cleanup()` in `015`; confirmed no remote branch drift via `git fetch origin`. See [docs/PR_PREPARATION.md](PR_PREPARATION.md).
+- [ ] **Remaining deferred Group items** (Owner: Group) — Apply migration `015` when approved; add REST endpoints for `group_features`/`group_rules` (awaiting product requirements); enrich `getGroupMembers` with Auth profiles (after `33f08b5` reconciliation); add explicit `REVOKE` on `expire_previous_invitation()` (migration `006`); add outbox monitoring/retention and future Media cleanup outbox design.
+- [ ] **Location key-reuse & format hardening** (Owner: Location) — Enforce 64-hex + case-insensitive `timingSafeEqual` + uniqueness across `AUTH_SERVICE_SECRET`, `GROUP_TO_LOCATION_GRPC_KEY`, `LOCATION_SERVICE_GRPC_KEY`; require keys explicitly instead of `||` check.
+- [ ] **Production Location cleanup safety** (Owner: Group + Location) — Membership generation check on stop, monitoring for `review`/`failed` outbox rows, minimal worker secret config (per [cleanup-guide.md](../cleanup-guide.md)).
+
+### Git / Release
+- [ ] Review and approve commits/PRs (no commit, push, or merge permitted without explicit approval).
