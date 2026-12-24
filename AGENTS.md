@@ -57,17 +57,19 @@ Automated loopback TLS contract tests (Node 22.20+, OpenSSL 3; no live Supabase 
 ```powershell
 # On Windows with Git OpenSSL:
 $env:OPENSSL_EXE='C:\Program Files\Git\usr\bin\openssl.exe'
-# Group-only suite (independent of Auth/Media edits; 47/47 passing on origin/develop):
+# Group-only suite (independent of Auth/Media edits; 48/48 passing):
 node --test services/group-service/tests/grpc-contract.test.mjs services/group-service/tests/grpc-keys.test.mjs services/group-service/tests/rest-auth.test.mjs services/group-service/tests/group-hardening.test.mjs
-# Full cross-service integration suite (69/69 passing):
+# Full cross-service integration suite (70/70 passing):
 node --test services/group-service/tests/grpc-contract.test.mjs services/group-service/tests/grpc-keys.test.mjs services/group-service/tests/rest-auth.test.mjs services/group-service/tests/group-hardening.test.mjs services/group-service/tests/media-client-integration.test.mjs services/media-service/tests/grpc-auth.test.mjs services/auth-user-service/tests/grpc-auth.test.mjs
 ```
 
-Current verified baseline (2026-12-24):
-- Group-only automated tests (verified standalone on `origin/develop` `b7fe882`): **47/47 passing** (Group contract: 34, Group keys: 4, Group REST auth: 5, Group hardening: 4).
-- Full cross-service loopback TLS / HTTP suite: **69/69 passing** (adds `media-client-integration.test.mjs`: 5, Media auth: 8, Auth auth: 9).
-- Isolated Group Docker image (`circleup-group-service:grpc-hardened-v1`): verified non-root `node`, zero secrets/env/certs inside, `GET /health` `200`, malformed JSON `400`, unauth `401`, gRPC TLS `:50052` listening.
+Current verified baseline (2026-12-24; PR #18 merged to `origin/develop` at `0bd7153`):
+- Group-only automated tests (verified standalone on `origin/develop` `0bd7153`): **48/48 passing** (Group contract: 34, Group keys incl. `AUTH_TO_GROUP_GRPC_KEY` alias/conflict: 5, Group REST auth: 5, Group hardening: 4).
+- Full cross-service loopback TLS / HTTP suite: **70/70 passing** (adds `media-client-integration.test.mjs`: 5, Media auth: 8, Auth auth: 9).
+- Location `370dea6` unit tests (`service-auth.test.mjs`): **10/10 passing**; isolated Group–Location Docker TLS test (`circleup-group-service:grpc-hardened-v1` ↔ `circleup-location-service:370dea6-test`, real TLS/keys, **mocked** Supabase/JWT): **22/22 passing** (1 fail-closed startup check + 21 test-driver checks across all 5 RPCs).
+- Isolated Group Docker image (`circleup-group-service:grpc-hardened-v2`, `e437f34bb565`): verified non-root `node`, zero secrets/env/certs inside, conflicting alias rejected on startup, `GET /health` `200`, Auth 6/6 RPCs over TLS (mock Supabase), Media/Location authz preserved, TLS hostname mismatch rejected.
 - Isolated live Docker Group-to-Media test (`circleup-media-service:grpc-tls-v3`): **22/22 passing** (empty-UUID live Supabase reads + TLS/hostname/CA/auth/metadata/UUID/unknown-RPC checks). Populated UUID rows and mutation RPCs remain **unverified live**.
+- Legacy `AUTH_SERVICE_GRPC_KEY` previously exposed must be treated as **compromised** and must **not** be reused for new isolated Auth integration; wait for the Auth developer's fresh coordinated `AUTH_TO_GROUP_GRPC_KEY`.
 
 ## Project Documentation Index
 

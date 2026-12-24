@@ -50,6 +50,16 @@
 - **Context**: Migration `014`'s `location_cleanup_outbox` already supports `outcome = 'review'`, but `finish_location_cleanup(uuid, uuid, boolean)` only sets `'done'` or retries until `'failed'`. An unsupported `operation` would otherwise retry 8 times.
 - **Decision**: Add an additive, non-applied migration `015_location_cleanup_review.sql` introducing `group_service.review_location_cleanup(uuid, uuid, text)` (and guarding `claim_location_cleanup()`). Update `locationCleanup.js` to route unknown operations to `review_location_cleanup` with safe fallback to `finish_location_cleanup(..., p_ok: false)` when `015` is not yet installed (never calling Location gRPC for unknown operations). Do not modify already-applied migration `014` or live outbox rows.
 
+## ADR-012: Standardize Inbound Auth Key on `AUTH_TO_GROUP_GRPC_KEY` with Deprecated Alias
+- **Date**: 2026-12-24
+- **Context**: The Auth developer requires `AUTH_TO_GROUP_GRPC_KEY` for Auth → Group gRPC authentication; existing Group local `.env` and prior commit `55bafa5` used `AUTH_SERVICE_GRPC_KEY`.
+- **Decision**: Standardize on `AUTH_TO_GROUP_GRPC_KEY` in `grpc.keys.js`, `grpc.auth.js`, `.env.example`, and tests, while retaining `AUTH_SERVICE_GRPC_KEY` as a deprecated alias representing the same logical credential. Reject conflicting values when both are set, emit a safe deprecation warning when only the alias is set, and enforce uniqueness against all other directional credentials (including `GROUP_TO_AUTH_GRPC_KEY`). No runtime keys rotated.
+
+## ADR-013: Treat Legacy `AUTH_SERVICE_GRPC_KEY` as Compromised for New Isolated Auth Integration
+- **Date**: 2026-12-24
+- **Context**: The previously exposed legacy `AUTH_SERVICE_GRPC_KEY` cannot be trusted for new Auth → Group integration testing. PR #18 (`66fc9e7`–`9608da2`) was merged into `origin/develop` at `0bd7153`.
+- **Decision**: Do not reuse the legacy `AUTH_SERVICE_GRPC_KEY` for new isolated Auth integration tests and do not generate a competing local key. Wait for the Auth developer's freshly coordinated `AUTH_TO_GROUP_GRPC_KEY` via secure local file exchange, omit the deprecated alias in isolated test env files, and leave common runtime credentials untouched until coordinated cutover.
+
 ## ADR-007: Do Not Silently Modify Other Developers' Business Logic
 - **Date**: 2026-12-24
 - **Context**: `getGroupMediaCount` in `services/media-service/src/services/mediaService.js` swallows Supabase errors and returns `0`.

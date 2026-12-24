@@ -7,9 +7,9 @@ Last updated: 2026-12-24
 | Direction | Proto Service | Port | Key Env Var | Auth / User JWT | Current State |
 |---|---|---|---|---|---|
 | Media → Group | `circleup.group.v1.GroupService` | `50052` | `MEDIA_SERVICE_GRPC_KEY` | `x-service-name=media-service`, JWT required except `CheckGroupExists` | Implemented & loopback-tested (34/34). Media REST routes not yet calling helpers. |
-| Location → Group | `circleup.group.v1.GroupService` | `50052` | `LOCATION_SERVICE_GRPC_KEY` | `x-service-name=location-service`, `CheckMembership` only, JWT required | Implemented & running in common containers. |
-| Auth → Group | `circleup.group.v1.GroupService` | `50052` | `AUTH_SERVICE_GRPC_KEY` | `x-service-name=auth-user-service`, 6 RPCs allowlisted, JWT required except `CheckGroupExists` | Implemented & loopback-tested (34/34). Not yet called by Auth (`33f08b5` has no Group client). |
-| Group → Location | `circleup.location.v1.LocationService` | `50053` | `GROUP_TO_LOCATION_GRPC_KEY` | `x-service-name=group-service`; JWT on `Get*` reads only | Active (cleanup worker via migration 014 outbox). |
+| Location → Group | `circleup.group.v1.GroupService` | `50052` | `LOCATION_SERVICE_GRPC_KEY` | `x-service-name=location-service`, `CheckMembership` only, JWT required | `origin/feature/location` (`370dea6`) passed **10/10** unit + **22/22** isolated Group↔Location Docker TLS tests (mock Supabase). Common container untouched. |
+| Auth → Group | `circleup.group.v1.GroupService` | `50052` | `AUTH_TO_GROUP_GRPC_KEY` *(deprecated alias: `AUTH_SERVICE_GRPC_KEY`)* | `x-service-name=auth-user-service`, 6 RPCs allowlisted, JWT required except `CheckGroupExists` | Standardized & verified (`48/48` Group-only, `70/70` full, `grpc-hardened-v2` TLS mock-Supabase check). **Auth Phase 2 not yet pushed** (`origin/feature/auth-user` still `33f08b5`). |
+| Group → Location | `circleup.location.v1.LocationService` | `50053` | `GROUP_TO_LOCATION_GRPC_KEY` | `x-service-name=group-service`; JWT on `Get*` reads only | `origin/feature/location` (`370dea6`) + Group `grpc-hardened-v1` passed **22/22** isolated Docker TLS tests across all 4 RPCs (mock Supabase). |
 | Group → Media | `media.MediaService` | `50054` | `GROUP_TO_MEDIA_GRPC_KEY` | `x-service-name=group-service`, no user JWT, 9-RPC allowlist | Opt-in client + secured server built as `circleup-media-service:grpc-tls-v3`. Loopback TLS (8/8) + isolated live Docker empty-UUID check (22/22) passed. `DeleteGroupMedia` kept disconnected. |
 | Group → Auth | `circleup.auth.v1.AuthService` | `50051` | `GROUP_TO_AUTH_GRPC_KEY` | `x-service-name=group-service`, no user JWT, 2-RPC allowlist | Opt-in client + local Auth server hardening loopback-tested (9/9). **Diverges from `origin/feature/auth-user` (`33f08b5`); keep `AUTH_GRPC_ENABLED=false` until reconciled.** |
 | Auth → Location | `circleup.location.v1.LocationService` | `50053` | `AUTH_SERVICE_SECRET` | `x-service-name=auth-user-service`, `StopUserLocationSharing` only | Implemented in `origin/feature/auth-user` (`33f08b5`); **absent** in `CircleUp-Group-gRPC`. |
@@ -140,10 +140,11 @@ Checked across `services/{auth-user,group,location,media}-service/.env`:
    - `peer.client.js` and `location.client.js` validate 64-hex format and cross-direction uniqueness on every call; `location.client.js` also rejects JWTs containing whitespace or commas.
    - `locationCleanup.js` validates `GROUP_TO_LOCATION_GRPC_KEY` at startup.
    - Minor note: `grpc.auth.js` retains `.trim()` on metadata values for backward compatibility; Media and Auth enforce exact untrimmed values.
-2. **Location Service (`services/location-service/src/grpc/location.server.js`)**:
-   - **Gap**: `verifyServiceKey` compares raw UTF-8 bytes without validating 64-hex format or case-insensitivity.
-   - **Gap**: No startup reuse check comparing `AUTH_SERVICE_SECRET`, `GROUP_TO_LOCATION_GRPC_KEY`, and `LOCATION_SERVICE_GRPC_KEY`.
-   - **Gap**: `startLocationGrpcServer()` checks `!AUTH_SERVICE_SECRET && !GROUP_TO_LOCATION_GRPC_KEY` (allows silent partial startup if one is missing).
+2. **Location Service (`origin/feature/location` @ `370dea6a92ca215882710b54c8d594b7281d8f1e`) — HARDENED & VERIFIED IN ISOLATION**:
+   - `service-auth.js` enforces 64-hex format + pairwise case-insensitive `timingSafeEqual` uniqueness across `LOCATION_SERVICE_GRPC_KEY`, `GROUP_TO_LOCATION_GRPC_KEY`, and `AUTH_SERVICE_SECRET`; `location.server.js` fails closed at startup; `group.client.js` requires `GRPC_SERVICE_NAME === 'location-service'` and validates `LOCATION_SERVICE_GRPC_KEY`.
+   - Unit suite `tests/service-auth.test.mjs`: **10/10 passing**.
+   - Isolated Docker Group↔Location TLS check (`circleup-group-service:grpc-hardened-v1` ↔ `circleup-location-service:370dea6-test`, real TLS/certs/keys, **mocked** in-memory Supabase/JWT): **22/22 passing** (1 fail-closed startup check rejecting missing `AUTH_SERVICE_SECRET` + 21 test-driver checks across all 5 RPCs, allowlist denying other 5 Group RPCs, `GetGroupLiveLocations`/`GetGroupPins` callbacks, `StopMemberLocation` idempotency, `DeleteGroupLocationData` mock cleanup, `StopUserLocationSharing` rejecting `group-service`, TLS hostname mismatch & untrusted CA rejections).
+   - **Key config note**: `group-service/.env` and `location-service/.env` match on `GROUP_TO_LOCATION_GRPC_KEY` and `LOCATION_SERVICE_GRPC_KEY` (both valid, distinct 64-hex). `integration-config/location-integration.env` and `auth-integration.env` share matching `AUTH_SERVICE_SECRET`; `group-service/.env` contains a different unused `AUTH_SERVICE_SECRET` value (do not copy over integration configs). `services/location-service/.env` itself does not set `AUTH_SERVICE_SECRET` (must be supplied from the local integration secret file when starting `370dea6`).
 3. **Media Service (`services/media-service/src/grpc/grpc.auth.js`, `Dockerfile`)**:
    - `GROUP_TO_MEDIA_GRPC_KEY` vs `MEDIA_SERVICE_GRPC_KEY` reuse check is strong (case-insensitive `timingSafeEqual`).
    - Minor note: `Dockerfile` runs as `root` (unlike Group's `USER node`) and `COPY . .` copies `tests/` into the image.
@@ -178,6 +179,62 @@ export const getGroupMediaCount = async (groupId) => {
 ```
 
 *(Paired with `mediaServer.js`'s sanitized `INTERNAL` response `"Media operation failed"`, database details will not leak to callers.)*
+
+---
+
+## 6. Cross-Laptop Auth → Group TLS Setup (No Public Exposure, Hostname Verification Intact)
+
+Group TLS certificate verified on 2026-12-24 (`AppData/Local/CircleUp/group-tls/group.crt` + `group.key`):
+- `subject=CN=group-service`, `SAN=DNS:localhost, DNS:group-service, IP Address:127.0.0.1`
+- Validity: `2026-12-22 05:53:18 GMT` to `2027-03-22 05:53:18 GMT`
+- Chain: `openssl verify -CAfile circleup-ca.pem group.crt` → **`OK`**
+- Key match: public-key SHA-256 matches `group.key` (**`PUBKEY_MATCH=True`**). No regeneration needed.
+
+To connect Auth Laptop → Group Laptop safely across Tailscale (never via Tailscale Serve, never `0.0.0.0` public exposure, never disabling TLS hostname checks):
+
+> **Runbook status**: Configuration and commands only — no firewall rules changed, no ports published, and no common containers modified. Do **not** reuse the previously exposed legacy `AUTH_SERVICE_GRPC_KEY`; await the fresh coordinated `AUTH_TO_GROUP_GRPC_KEY` from the Auth developer.
+
+1. **Dedicated isolated secret file on each laptop (never commit, never place in repo)**:
+   - Store the fresh agreed 64-hex `AUTH_TO_GROUP_GRPC_KEY` outside Git (e.g., `group-auth-isolated.env` with restrictive OS ACLs / `chmod 600`).
+   - Omit deprecated `AUTH_SERVICE_GRPC_KEY` completely in the isolated env file so only the canonical `AUTH_TO_GROUP_GRPC_KEY` is loaded.
+   - Keep `GROUP_TO_AUTH_GRPC_KEY`, `MEDIA_SERVICE_GRPC_KEY`, `LOCATION_SERVICE_GRPC_KEY`, `GROUP_TO_LOCATION_GRPC_KEY`, and `GROUP_TO_MEDIA_GRPC_KEY` all distinct 64-hex values (never copy `group-service/.env`'s unused `AUTH_SERVICE_SECRET` over Auth–Location integration configs).
+   - Required placeholders (Group isolated container):
+     ```env
+     PORT=3002
+     GRPC_HOST=0.0.0.0
+     GRPC_PORT=50052
+     GRPC_TLS_CERT_PATH=/app/certs/group.crt
+     GRPC_TLS_KEY_PATH=/app/certs/group.key
+     AUTH_TO_GROUP_GRPC_KEY=<FRESH_COORDINATED_64_HEX_KEY>
+     MEDIA_SERVICE_GRPC_KEY=<DISTINCT_64_HEX_KEY>
+     LOCATION_SERVICE_GRPC_KEY=<DISTINCT_64_HEX_KEY>
+     AUTH_SUPABASE_URL=<AUTH_OR_MOCK_SUPABASE_URL>
+     AUTH_SUPABASE_PUBLISHABLE_KEY=<PUBLISHABLE_KEY_OR_MOCK_KEY>
+     ```
+2. **Restrict network access to the authorized Auth laptop only (approval required before applying)**:
+   - **Tailscale ACL**: Permit TCP `<TEST_GRPC_PORT>` (e.g., `50152`, separate from common Group `:50052`) **only** from `<AUTH_TAILSCALE_IP>` to `<GROUP_TAILSCALE_IP>`.
+   - **Host firewall (Windows example — do not apply until approved)**:
+     ```powershell
+     New-NetFirewallRule -DisplayName "CircleUp Isolated Auth-to-Group gRPC" `
+       -Direction Inbound -Protocol TCP -LocalPort <TEST_GRPC_PORT> `
+       -LocalAddress <GROUP_TAILSCALE_IP> -RemoteAddress <AUTH_TAILSCALE_IP> -Action Allow
+     ```
+   - Remove the rule immediately after testing (`Remove-NetFirewallRule -DisplayName "CircleUp Isolated Auth-to-Group gRPC"`).
+3. **Group laptop — isolated test container only (leave `circleup-team-group-service-1` untouched)**:
+   ```powershell
+   docker run --rm --name circleup-auth-group-isolated `
+     --read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true `
+     -p <GROUP_TAILSCALE_IP>:<TEST_GRPC_PORT>:50052 `
+     --env-file "<PATH_TO_ISOLATED_ENV_FILE>" `
+     -v "C:\Users\madhusuthanan\AppData\Local\CircleUp\group-tls\group.crt:/app/certs/group.crt:ro" `
+     -v "C:\Users\madhusuthanan\AppData\Local\CircleUp\group-tls\group.key:/app/certs/group.key:ro" `
+     circleup-group-service:grpc-hardened-v2
+   ```
+4. **Auth laptop**:
+   - Mount the shared public `circleup-ca.pem` (fingerprint `EA:6E:76:49:...:A0:F9:CF`) read-only at `/app/certs/circleup-ca.pem`.
+   - Map `group-service` to `<GROUP_TAILSCALE_IP>` via Docker `extra_hosts: ["group-service:<GROUP_TAILSCALE_IP>"]` (or `/etc/hosts`) so the TLS target is `group-service:<TEST_GRPC_PORT>`, matching `SAN=DNS:group-service` **with full hostname verification enabled and zero `ssl_target_name_override`**.
+   - Provide the matching fresh `AUTH_TO_GROUP_GRPC_KEY` via a local secret file — never commit or send in chat.
+   - Send exact metadata `x-service-name: auth-user-service`, `x-service-key: <AUTH_TO_GROUP_GRPC_KEY>`, and `authorization: Bearer <user-jwt>` on all RPCs except `CheckGroupExists`.
 
 ---
 
