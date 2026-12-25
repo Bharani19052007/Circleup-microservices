@@ -41,7 +41,9 @@ const RETRYABLE_GRPC_CODES = new Set([
 
 const DEFAULT_DEADLINE_MS = 5000;
 const DEFAULT_MAX_ATTEMPTS = 3;
+const MAX_RETRY_ATTEMPTS = 3;
 const RETRY_BASE_DELAY_MS = 150;
+const MAX_RETRY_DELAY_MS = 1000;
 
 let cachedClient = null;
 let cachedSignature = null;
@@ -122,10 +124,30 @@ const getLocationClient = () => {
 
     if (cachedClient) {
         cachedClient.close();
+        cachedClient = null;
+        cachedSignature = null;
     }
 
     const caCertificate = fs.readFileSync(resolvedCaPath);
-    const credentials = grpc.credentials.createSsl(caCertificate);
+    if (!caCertificate.toString("utf8").includes("-----BEGIN CERTIFICATE-----")) {
+        throw new AppError(
+            500,
+            "LOCATION_CONFIG_ERROR",
+            "Invalid Location service CA certificate"
+        );
+    }
+
+    let credentials;
+
+    try {
+        credentials = grpc.credentials.createSsl(caCertificate);
+    } catch {
+        throw new AppError(
+            500,
+            "LOCATION_CONFIG_ERROR",
+            "Invalid Location service CA certificate"
+        );
+    }
     const clientOptions = tlsServerName
         ? {
             "grpc.ssl_target_name_override": tlsServerName,
@@ -211,6 +233,25 @@ const invokeStopLocationSharingOnce = (client, request, serviceSecret, deadlineM
     });
 };
 
+const resolveRetryConfig = (options = {}) => {
+    const rawMaxAttempts = options.maxAttempts;
+    const maxAttempts =
+        Number.isInteger(rawMaxAttempts) && rawMaxAttempts >= 1
+            ? Math.min(rawMaxAttempts, MAX_RETRY_ATTEMPTS)
+            : DEFAULT_MAX_ATTEMPTS;
+
+    const rawRetryDelayMs = options.retryDelayMs;
+    const retryDelayMs =
+        Number.isInteger(rawRetryDelayMs) && rawRetryDelayMs >= 0
+            ? Math.min(rawRetryDelayMs, MAX_RETRY_DELAY_MS)
+            : RETRY_BASE_DELAY_MS;
+
+    return {
+        maxAttempts,
+        retryDelayMs
+    };
+};
+
 /**
  * Stop all active location-sharing sessions for a user via Location Service gRPC.
  */
@@ -248,9 +289,7 @@ const stopUserLocationSharing = async (userId, reason, options = {}) => {
 
     const client = getLocationClient();
     const deadlineMs = getDeadlineMs(options.deadlineMs);
-    const maxAttempts = Number.isInteger(options.maxAttempts) && options.maxAttempts >= 1
-        ? options.maxAttempts
-        : DEFAULT_MAX_ATTEMPTS;
+    const { maxAttempts, retryDelayMs } = resolveRetryConfig(options);
 
     const request = {
         user_id: userId.trim(),
@@ -289,7 +328,9 @@ const stopUserLocationSharing = async (userId, reason, options = {}) => {
                 throw mapGrpcErrorToAppError(error);
             }
 
-            await sleep(RETRY_BASE_DELAY_MS * attempt);
+            if (retryDelayMs > 0) {
+                await sleep(retryDelayMs * attempt);
+            }
         }
     }
 
@@ -304,4 +345,10 @@ const closeLocationClient = () => {
     }
 };
 
-export { stopUserLocationSharing, closeLocationClient };
+export {
+    stopUserLocationSharing,
+    closeLocationClient,
+    resolveRetryConfig,
+    MAX_RETRY_ATTEMPTS,
+    MAX_RETRY_DELAY_MS
+};
