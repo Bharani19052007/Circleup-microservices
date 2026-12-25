@@ -1,0 +1,128 @@
+syntax = "proto3";
+
+package circleup.group.v1;
+
+// ==========================================
+// GROUP SERVICE
+// ==========================================
+
+service GroupService {
+
+    // 1. Check whether a group exists
+    rpc CheckGroupExists (CheckGroupExistsRequest)
+        returns (CheckGroupExistsResponse);
+
+    // 2. Check whether a user is a group member
+    rpc CheckMembership (CheckMembershipRequest)
+        returns (CheckMembershipResponse);
+
+    // 3. Check group-level permissions
+    rpc CheckGroupPermission (CheckGroupPermissionRequest)
+        returns (CheckGroupPermissionResponse);
+
+    // 4. Get group storage information
+    rpc GetStorageLimit (GetStorageLimitRequest)
+        returns (GetStorageLimitResponse);
+
+    // 5. Check whether a feature is enabled
+    rpc CheckFeatureEnabled (CheckFeatureEnabledRequest)
+        returns (CheckFeatureEnabledResponse);
+
+    // 6. Get group rules
+    rpc GetGroupRules (GetGroupRulesRequest)
+        returns (GetGroupRulesResponse);
+}
+
+
+// ==========================================
+// 1. CHECK GROUP EXISTS
+// ==========================================
+
+message CheckGroupExistsRequest {
+    string group_id = 1;
+}
+
+message CheckGroupExistsResponse {
+    bool exists = 1;
+}
+
+
+// ==========================================
+// 2. CHECK MEMBERSHIP
+// ==========================================
+
+message CheckMembershipRequest {
+    string group_id = 1;
+    string user_id = 2;
+}
+
+message CheckMembershipResponse {
+    bool is_member = 1;
+    string role = 2;
+}
+
+
+// ==========================================
+// 3. CHECK GROUP PERMISSION
+// ==========================================
+
+message CheckGroupPermissionRequest {
+    string group_id = 1;
+    string user_id = 2;
+    string permission = 3;
+}
+
+message CheckGroupPermissionResponse {
+    bool allowed = 1;
+}
+
+
+// ==========================================
+// 4. GET STORAGE LIMIT
+// ==========================================
+
+message GetStorageLimitRequest {
+    string group_id = 1;
+    string user_id = 2;
+}
+
+message GetStorageLimitResponse {
+    string group_id = 1;
+    optional uint64 limit_bytes = 2;
+    optional uint64 used_bytes = 3;
+    optional uint64 available_bytes = 4;
+    optional bool over_limit = 5;
+    bool usage_available = 6;
+}
+
+
+// ==========================================
+// 5. CHECK FEATURE ENABLED
+// ==========================================
+
+message CheckFeatureEnabledRequest {
+    string group_id = 1;
+    string user_id = 2;
+    string feature = 3;
+}
+
+message CheckFeatureEnabledResponse {
+    bool enabled = 1;
+}
+
+
+// ==========================================
+// 6. GET GROUP RULES
+// ==========================================
+
+message GetGroupRulesRequest {
+    string group_id = 1;
+    string user_id = 2;
+}
+
+message GetGroupRulesResponse {
+    string group_id = 1;
+    optional uint64 max_image_bytes = 2;
+    optional uint64 limit_bytes = 3;
+    map<string, bool> features = 4;
+}
