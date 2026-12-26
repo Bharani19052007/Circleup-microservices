@@ -1,3 +1,4 @@
+
 name: circleup-team
 
 services:
@@ -6,20 +7,24 @@ services:
       context: ./services/auth-user-service
       dockerfile: Dockerfile
     ports:
-      - "100.89.84.72:5001:5001"
+      - "5001:5001"
     env_file:
       - ./services/auth-user-service/.env
     environment:
       NODE_ENV: production
       PORT: "5001"
-      AUTH_GRPC_ENABLED: "false"
+      AUTH_GRPC_ENABLED: "true"
+      GRPC_HOST: "0.0.0.0"
+      GRPC_PORT: "50051"
+      GRPC_TLS_CERT_PATH: /app/certs/auth.crt
+      GRPC_TLS_KEY_PATH: /app/certs/auth-service.key
     restart: unless-stopped
     networks:
       - circleup-network
     volumes:
       - type: bind
-        source: ./services/auth-user-service/certs/circleup-ca.pem
-        target: /app/certs/circleup-ca.pem
+        source: ./services/auth-user-service/certs
+        target: /app/certs
         read_only: true
         bind:
           create_host_path: false
@@ -41,7 +46,7 @@ services:
       GRPC_TLS_CERT_PATH: /app/certs/group.crt
       GRPC_TLS_KEY_PATH: /app/certs/group.key
     ports:
-      - "127.0.0.1:3002:3002"
+      - "3002:3002"
       - "127.0.0.1:50052:50052"
     volumes:
       - type: bind
@@ -75,7 +80,7 @@ services:
       context: ./services/media-service
       dockerfile: Dockerfile
     ports:
-      - "127.0.0.1:5004:5004"
+      - "5004:5004"
       - "127.0.0.1:50054:50054"
     env_file:
       - ./services/media-service/.env
@@ -96,7 +101,7 @@ services:
       dockerfile: Dockerfile
     image: location-service:latest
     ports:
-      - "127.0.0.1:5000:5000"
+      - "5000:5000"
     env_file:
       - ./services/location-service/.env
     environment:
