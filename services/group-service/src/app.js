@@ -1,5 +1,6 @@
 import express from "express";
 import cors from "cors";
+import { configuration, mountCalls } from "./calls/http.js";
 import helmet from "helmet";
 import dotenv from "dotenv";
 
@@ -7,10 +8,14 @@ import healthRoutes from "./routes/health.routes.js";
 import groupRoutes from "./routes/group.routes.js";
 import invitationRoutes from "./routes/invitation.routes.js";
 import errorHandler from "./middleware/error.middleware.js";
+import requestId from "./middleware/requestId.js";
 
 dotenv.config();
 
 const app = express();
+
+// Request ID and structured logging middleware
+app.use(requestId);
 
 // Security middleware
 app.use(helmet());
@@ -21,14 +26,19 @@ app.use(cors({
         || "http://localhost:5173"
 }));
 
-// Parse JSON request bodies 
+// Mount calls functionality
+mountCalls(app, configuration(process.env));
+
+// Parse JSON request bodies
 app.use(express.json());
 
 // Health check route
 app.use("/health", healthRoutes);
 
+// Group routes
 app.use("/api/groups", groupRoutes);
 
+// Invitation routes
 app.use("/api/invitations", invitationRoutes);
 
 // Root endpoint

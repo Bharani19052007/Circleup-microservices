@@ -117,7 +117,7 @@ async function callLocation(
             (error, response) => {
 
                 if (error) {
-                    return reject(error);
+                    return reject(Object.assign(new Error("Location operation failed"), { code: error.code }));
                 }
 
                 resolve(response);

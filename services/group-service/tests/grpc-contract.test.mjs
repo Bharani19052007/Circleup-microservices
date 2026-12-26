@@ -5,7 +5,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import grpc from "@grpc/grpc-js";
 import loader from "@grpc/proto-loader";
 
@@ -88,12 +88,61 @@ test("Group gRPC over loopback TLS, simulated Auth, Media and Supabase", async t
     };
     await start("GROUP", groupProto.GroupService.service, createGroupHandlers(authenticateCall));
 
+    // Optional compatibility run from a reviewed, isolated Auth archive.
+    if (process.env.GROUP_TEST_AUTH_CLIENT) {
+        await t.test("Archived Auth client calls six protected Group methods", async t => {
+            Object.assign(process.env, {
+                GROUP_SERVICE_HOST: "localhost", GROUP_SERVICE_PORT: process.env.GROUP_GRPC_PORT,
+                GROUP_SERVICE_CA_PATH: cert, GROUP_SERVICE_TLS_SERVER_NAME: ""
+            });
+            const client = await import(pathToFileURL(process.env.GROUP_TEST_AUTH_CLIENT).href);
+            t.after(client.closeGroupClient);
+            assert.equal((await client.checkGroupExists(group)).exists, true);
+            assert.equal((await client.checkMembership(group, user, token)).is_member, true);
+            assert.equal((await client.checkGroupPermission(group, user, "MEDIA_VIEW", token)).allowed, true);
+            assert.equal((await client.getStorageLimit(group, user, token)).limit_bytes, "1000");
+            assert.equal((await client.checkFeatureEnabled(group, user, "MEDIA_UPLOAD", token)).enabled, true);
+            assert.equal((await client.getGroupRules(group, user, token)).max_image_bytes, "80");
+        });
+    }
     // Direct Media-identity caller built from Group proto (no dependency on uncommitted Media client edits).
     const mediaCaller = new groupProto.GroupService(
         "localhost:" + process.env.GROUP_GRPC_PORT,
         grpc.credentials.createSsl(readFileSync(cert))
     );
     t.after(() => mediaCaller.close());
+    await t.test("TLS rejects wrong DNS name and untrusted CA", async () => {
+        for (const [host, ca] of [["127.0.0.1", readFileSync(cert)], ["localhost", undefined]]) {
+            const client = new groupProto.GroupService(host + ":" + process.env.GROUP_GRPC_PORT,
+                grpc.credentials.createSsl(ca));
+            try {
+                await assert.rejects(new Promise((resolve, reject) =>
+                    client.checkGroupExists({ group_id: group }, { deadline: Date.now() + 2000 },
+                        (err, res) => err ? reject(err) : resolve(res))), { code: grpc.status.UNAVAILABLE });
+            } finally { client.close(); }
+        }
+    });
+    await t.test("Expired deadline fails closed", async () => {
+        await assert.rejects(new Promise((resolve, reject) =>
+            mediaCaller.checkGroupExists({ group_id: group }, { deadline: Date.now() - 1 },
+                (err, res) => err ? reject(err) : resolve(res))), { code: grpc.status.DEADLINE_EXCEEDED });
+    });
+    await t.test("Auth batch overflow rejected before deduplication", async () => {
+        const { getUsersByIds } = await import("../src/grpc/auth.client.js");
+        await assert.rejects(getUsersByIds(Array(101).fill(user)), TypeError);
+    });
+    await t.test("Cancellation stops work before authorization or dispatch", async () => {
+        let count = 0;
+        const handlers = createGroupHandlers(async call => {
+            count++;
+            call.cancelled = true;
+            return { service: "media-service" };
+        });
+        for (const cancelled of [true, false]) {
+            await handlers.CheckGroupExists({ cancelled, request: { group_id: group } }, () => assert.fail());
+        }
+        assert.equal(count, 1);
+    });
     const mediaKey = process.env.MEDIA_SERVICE_GRPC_KEY;
 
     function callAsMedia(method, request, options = {}) {
@@ -443,6 +492,41 @@ test("Group gRPC over loopback TLS, simulated Auth, Media and Supabase", async t
     });
     const { closePeers } = await import("../src/grpc/peer.client.js");
     t.after(closePeers);
+    await t.test("Group status projection uses Group credentials and default-deny flags", async () => {
+        const def = loader.loadSync(join(root, "services/group-service/src/grpc/auth-status.proto"), { keepCase: true });
+        const statusService = grpc.loadPackageDefinition(def).circleup.auth.v1.AuthService;
+        let metadata;
+        await start("AUTH", statusService.service, {
+            CheckUserStatus(call, cb) {
+                metadata = call.metadata;
+                cb(null, call.request.user_id === user ? { exists: true, active: true } : {});
+            }
+        });
+        const { checkUserStatus } = await import("../src/grpc/auth.client.js");
+        assert.deepEqual(await checkUserStatus(user), { exists: true, active: true });
+        assert.deepEqual(metadata.get("x-service-name"), ["group-service"]);
+        assert.ok(metadata.get("x-service-key")[0] === process.env.GROUP_TO_AUTH_GRPC_KEY);
+        assert.deepEqual(metadata.get("authorization"), []);
+        assert.equal((await checkUserStatus(group)).active, undefined);
+        closePeers();
+    });
+    const responses = {
+        GetUserProfile: { profile: { id: user } },
+        GetUsersByIds: { profiles: [{ id: user }] },
+        GetGroupStorageUsage: { group_id: group, total_bytes: "9007199254740993" },
+        GetGroupMediaCount: { count: 2 },
+        GetGroupMediaSummary: { group_id: group, media_count: 2, total_bytes: "44" },
+        GetMemberStorageUsage: { group_id: group, user_id: user, total_bytes: "23" },
+        GetGroupMedia: { media: [{ media_id: group, file_size: "65", uploaded_by: user }] },
+        DeleteGroupMedia: { success: true, deleted_count: 1 },
+        GetGroupProfileMedia: { media_id: group },
+        UpdateGroupProfileMedia: { success: true },
+        DeleteGroupProfileMedia: { success: true },
+        GetGroupLiveLocations: { locations: [{ user_id: user, latitude: 1 }] },
+        GetGroupPins: { pins: [{ id: group, label: "test" }] },
+        StopMemberLocation: { success: true, stopped_count: 1 },
+        DeleteGroupLocationData: { success: true, deleted_pins_count: 1 }
+    };
     for (const name of ["AUTH", "MEDIA", "LOCATION"]) {
         const file = name.toLowerCase();
         const api = await import("../src/grpc/" + file + ".client.js");
@@ -451,23 +535,27 @@ test("Group gRPC over loopback TLS, simulated Auth, Media and Supabase", async t
         const service = (name === "AUTH" ? pkg.circleup.auth.v1.AuthService : name === "MEDIA" ? pkg.media.MediaService : pkg.circleup.location.v1.LocationService).service;
         const handlers = {};
         const received = [];
+        let outage = false;
         for (const method of Object.keys(service)) {
             handlers[method] = (call, cb) => {
+                if (outage) return cb({ code: grpc.status.UNAVAILABLE, details: "private failure" });
                 received.push([method, call.request, call.metadata]);
-                cb(null, {});
+                cb(null, responses[method]);
             };
         }
         await start(name, service, handlers);
         if (name === "LOCATION") {
             const config = await import("../src/grpc/location.config.js");
-            t.after(() => config.getLocationClient().close());
+            t.after(config.closeLocationClient);
         }
         for (const method of Object.keys(service)) {
             if (name === "LOCATION" && method === "StopUserLocationSharing") continue;
             await t.test(name + " " + method, async () => {
                 const fn = api[method[0].toLowerCase() + method.slice(1)];
                 const args = name === "AUTH" ? (method === "GetUsersByIds" ? [[user]] : [user]) : [group, user, token];
-                await fn(...args);
+                const response = await fn(...args);
+                assert.ok(responses[method]);
+                assert.partialDeepStrictEqual(response, responses[method]);
                 const [called, request, meta] = received.shift();
                 assert.equal(called, method);
                 assert.deepEqual(meta.get("x-service-name"), ["group-service"]);
@@ -480,6 +568,11 @@ test("Group gRPC over loopback TLS, simulated Auth, Media and Supabase", async t
                 if (method === "GetUsersByIds") assert.deepEqual(request.user_ids, [user]);
                 if (["GetUserProfile", "GetMemberStorageUsage"].includes(method)) assert.equal(request.user_id, user);
                 if (method === "UpdateGroupProfileMedia") assert.equal(request.media_id, user);
+                outage = true;
+                try {
+                    await assert.rejects(fn(...args), err => err.code === grpc.status.UNAVAILABLE &&
+                        !err.message.includes("private failure") && !err.details);
+                } finally { outage = false; }
             });
         }
     }

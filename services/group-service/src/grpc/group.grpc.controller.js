@@ -58,11 +58,15 @@ export function createGroupHandlers(authenticateCall) {
 
             try {
 
+                if (call.cancelled) return;
+
                 // Verify calling service and user identity
                 const identity = await authenticateCall(
                     call,
                     requireUser
                 );
+
+                if (call.cancelled) return;
 
                 if (!identity?.service) {
                     return callback({
@@ -96,11 +100,11 @@ export function createGroupHandlers(authenticateCall) {
                     identity
                 );
 
-                return callback(null, result);
+                if (!call.cancelled) return callback(null, result);
 
             } catch (error) {
 
-                return handleGrpcError(error, callback);
+                if (!call.cancelled) return handleGrpcError(error, callback);
             }
         };
     }

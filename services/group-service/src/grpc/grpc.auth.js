@@ -69,7 +69,7 @@ function getMetadataValue(call, key) {
         return null;
     }
 
-    return values[0].trim();
+    return values[0];
 }
 
 
@@ -134,7 +134,7 @@ function authenticateService(call) {
         }
     }
 
-    if (isAuthService) {
+    if (isAuthService || isMediaService) {
 
         const authAllowedMethods = new Set([
             "CheckGroupExists",
@@ -149,7 +149,7 @@ function authenticateService(call) {
 
         if (!authAllowedMethods.has(call.getPath())) {
             throw createGrpcError(
-                "Auth Service is not authorized for this method",
+                "Service is not authorized for this method",
                 grpc.status.PERMISSION_DENIED
             );
         }
@@ -171,7 +171,7 @@ async function authenticateUser(call) {
     );
 
     const match =
-        authorization?.match(/^Bearer\s+(\S+)$/i);
+        authorization?.match(/^Bearer\s+([^\s,]+)$/i);
 
     if (!match) {
 

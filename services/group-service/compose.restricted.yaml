@@ -1,0 +1,26 @@
+# Review only. Require host ACL validation and approval before publication.
+name: circleup-group-restricted
+services:
+  group-service:
+    image: ${GROUP_RELEASE_IMAGE:?reviewed image digest required}
+    user: node
+    env_file:
+      - ${GROUP_DEPLOY_ENV_FILE:?fresh external configuration required}
+    environment:
+      PORT: "3002"
+      GRPC_HOST: "0.0.0.0"
+      GRPC_PORT: "50052"
+      GRPC_TLS_CERT_PATH: /app/certs/group.crt
+      GRPC_TLS_KEY_PATH: /app/certs/group.key
+      AUTH_GRPC_CA_PATH: /app/certs/circleup-ca.pem
+      MEDIA_GRPC_CA_PATH: /app/certs/circleup-ca.pem
+      LOCATION_GRPC_CA_PATH: /app/certs/circleup-ca.pem
+      LIVEKIT_ENABLED: "false"
+    volumes:
+      - "${GROUP_CERT_DIR:?isolated runtime directory required}/group.crt:/app/certs/group.crt:ro"
+      - "${GROUP_CERT_DIR}/group.key:/app/certs/group.key:ro"
+      - "${GROUP_CERT_DIR}/circleup-ca.pem:/app/certs/circleup-ca.pem:ro"
+    ports:
+      - "127.0.0.1:3002:3002"
+      - "${TAILSCALE_IP:?approved Group address required}:50052:50052"
+    stop_grace_period: 30s

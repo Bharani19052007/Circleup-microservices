@@ -1,0 +1,8 @@
+syntax = "proto3";
+// Group client projection of Auth Phase 2 (51ae400). Retire after canonical sync.
+package circleup.auth.v1;
+service AuthService {
+    rpc CheckUserStatus (UserStatusRequest) returns (UserStatusResponse);
+}
+message UserStatusRequest { string user_id = 1; }
+message UserStatusResponse { bool exists = 1; bool active = 2; }
