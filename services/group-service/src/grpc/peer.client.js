@@ -58,10 +58,12 @@ export function checkId(id) {
 // 4. CREATE SECURE GRPC CHANNEL
 // ==========================================
 
-function channel(peer) {
+function channel(peer, method) {
+    const status = peer === "AUTH" && method === "checkUserStatus";
+    const cacheKey = status ? "AUTH_STATUS" : peer;
 
-    if (channels.has(peer)) {
-        return channels.get(peer);
+    if (channels.has(cacheKey)) {
+        return channels.get(cacheKey);
     }
 
     const [
@@ -97,7 +99,7 @@ function channel(peer) {
     );
 
     const definition = loader.loadSync(
-        fileURLToPath(path),
+        fileURLToPath(status ? new URL("./auth-status.proto", import.meta.url) : path),
         {
             keepCase: true,
             longs: String,
@@ -125,7 +127,7 @@ function channel(peer) {
         }
     );
 
-    channels.set(peer, client);
+    channels.set(cacheKey, client);
 
     return client;
 }
@@ -180,7 +182,7 @@ export async function callPeer(
 
 
     // Get secure gRPC client
-    const client = channel(peer);
+    const client = channel(peer, method);
 
 
     // Execute RPC with a 5-second deadline
@@ -193,7 +195,7 @@ export async function callPeer(
                 deadline: Date.now() + 5000
             },
             (err, result) =>
-                err ? reject(err) : resolve(result)
+                err ? reject(Object.assign(new Error(peer + " operation failed"), { code: err.code })) : resolve(result)
         );
 
     });

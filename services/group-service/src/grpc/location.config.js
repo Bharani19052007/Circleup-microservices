@@ -65,6 +65,10 @@ function getLocationClient() {
         process.env.LOCATION_GRPC_PORT ||
         "50053";
 
+    if (!/^[\w.-]+$/.test(host) || !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) {
+        throw new Error("Invalid Location gRPC address");
+    }
+
     const caPath =
         process.env.LOCATION_GRPC_CA_PATH;
 
@@ -84,7 +88,7 @@ function getLocationClient() {
     // Create Location Service client
     locationClient = new locationProto.LocationService(
         `${host}:${port}`,
-        credentials
+        credentials, { "grpc.enable_retries": 0 }
     );
 
     return locationClient;
@@ -96,3 +100,8 @@ export {
     PROTO_PATH,
     getLocationClient
 };
+
+export function closeLocationClient() {
+    locationClient?.close();
+    locationClient = undefined;
+}
