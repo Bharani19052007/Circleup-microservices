@@ -1,263 +1,225 @@
 import "dotenv/config";
+import { randomUUID } from "node:crypto";
 
 import { grpc } from "./grpc.config.js";
-
 import {
     assertDistinctHexKey,
-    resolveAuthToGroupKey,
-    verifyHexKey as verifyServiceKey
+    resolveAuthToGroupKey
 } from "./grpc.keys.js";
-
 import supabaseAuth from "../config/supabaseAuth.js";
+import { verifyHex64Key } from "../utils/grpcUtils.js";
 
+const GROUP_ALL_METHODS = new Set([
+    "/circleup.group.v1.GroupService/CheckGroupExists",
+    "/circleup.group.v1.GroupService/CheckMembership",
+    "/circleup.group.v1.GroupService/CheckGroupPermission",
+    "/circleup.group.v1.GroupService/GetStorageLimit",
+    "/circleup.group.v1.GroupService/CheckFeatureEnabled",
+    "/circleup.group.v1.GroupService/GetGroupRules"
+]);
 
-// ==========================================
-// 1. LOAD INTERNAL SERVICE KEYS
-// ==========================================
+const MESSAGING_ALLOWED_METHODS = new Set([
+    "/circleup.group.v1.GroupService/CheckGroupExists",
+    "/circleup.group.v1.GroupService/CheckMembership"
+]);
 
-const mediaServiceKey = assertDistinctHexKey(
-    "MEDIA_SERVICE_GRPC_KEY",
-    process.env.MEDIA_SERVICE_GRPC_KEY,
-    { required: true }
-);
-
-const locationServiceKey = assertDistinctHexKey(
-    "LOCATION_SERVICE_GRPC_KEY",
-    process.env.LOCATION_SERVICE_GRPC_KEY
-);
-
-const resolvedAuthKey = resolveAuthToGroupKey(process.env);
-
-const authServiceKey = assertDistinctHexKey(
-    "AUTH_TO_GROUP_GRPC_KEY",
-    resolvedAuthKey.value
-);
-
-if (resolvedAuthKey.deprecated) {
-    console.warn(
-        "AUTH_SERVICE_GRPC_KEY is deprecated; migrate to AUTH_TO_GROUP_GRPC_KEY"
-    );
-}
-
-
-// ==========================================
-// 2. CREATE GRPC ERROR
-// ==========================================
+const SERVICE_ALLOWLISTS = new Map([
+    ["media-service", GROUP_ALL_METHODS],
+    ["auth-user-service", GROUP_ALL_METHODS],
+    ["location-service", new Set(["/circleup.group.v1.GroupService/CheckMembership"])],
+    ["messaging-service", MESSAGING_ALLOWED_METHODS]
+]);
 
 function createGrpcError(message, code) {
-
     const error = new Error(message);
-
     error.code = code;
-
     return error;
 }
 
-
-// ==========================================
-// 3. READ GRPC METADATA
-// ==========================================
-
 function getMetadataValue(call, key) {
+    const values = call?.metadata?.get?.(key);
 
-    const values = call.metadata.get(key);
-
-    if (
-        values.length !== 1 ||
-        typeof values[0] !== "string"
-    ) {
+    if (!Array.isArray(values) || values.length !== 1 || typeof values[0] !== "string") {
         return null;
     }
 
     return values[0];
 }
 
+export function validateGroupAuthConfig(env = process.env) {
+    const isProduction = ((env.NODE_ENV ?? process.env.NODE_ENV) || "").trim().toLowerCase() === "production";
 
-// ==========================================
-// 4. AUTHENTICATE INTERNAL MICROSERVICE
-// ==========================================
-
-function authenticateService(call) {
-
-    const serviceName = getMetadataValue(
-        call,
-        "x-service-name"
+    const mediaServiceKey = assertDistinctHexKey(
+        "MEDIA_SERVICE_GRPC_KEY",
+        env.MEDIA_SERVICE_GRPC_KEY?.trim(),
+        { required: true, env }
     );
 
-    const serviceKey = getMetadataValue(
-        call,
-        "x-service-key"
+    const locationServiceKey = assertDistinctHexKey(
+        "LOCATION_SERVICE_GRPC_KEY",
+        env.LOCATION_SERVICE_GRPC_KEY?.trim(),
+        { env }
     );
 
-    // Verify Media Service credentials
-    const isMediaService =
-        serviceName === "media-service" &&
-        verifyServiceKey(
-            serviceKey,
-            mediaServiceKey
-        );
+    const resolvedAuthKey = resolveAuthToGroupKey(env);
+    const authServiceKey = assertDistinctHexKey(
+        "AUTH_TO_GROUP_GRPC_KEY",
+        resolvedAuthKey.value?.trim(),
+        { env }
+    );
 
-    // Verify Location Service credentials
-    const isLocationService =
-        serviceName === "location-service" &&
-        locationServiceKey &&
-        verifyServiceKey(
-            serviceKey,
-            locationServiceKey
-        );
-
-    // Reject invalid service credentials
-    const isAuthService =
-        serviceName === "auth-user-service" &&
-        verifyServiceKey(serviceKey, authServiceKey);
-
-    if (!isMediaService && !isLocationService && !isAuthService) {
-
-        throw createGrpcError(
-            "Invalid service credentials",
-            grpc.status.UNAUTHENTICATED
-        );
+    if (resolvedAuthKey.deprecated) {
+        console.warn("AUTH_SERVICE_GRPC_KEY is deprecated; migrate to AUTH_TO_GROUP_GRPC_KEY");
     }
 
-    // Restrict Location Service permissions
-    if (serviceName === "location-service") {
+    const messagingServiceKey = assertDistinctHexKey(
+        "MESSAGING_TO_GROUP_GRPC_KEY",
+        env.MESSAGING_TO_GROUP_GRPC_KEY?.trim(),
+        { required: isProduction, env }
+    );
 
-        const allowedMethod =
-            "/circleup.group.v1.GroupService/CheckMembership";
-
-        if (call.getPath() !== allowedMethod) {
-
-            throw createGrpcError(
-                "Location Service may only check membership",
-                grpc.status.PERMISSION_DENIED
-            );
-        }
-    }
-
-    if (isAuthService || isMediaService) {
-
-        const authAllowedMethods = new Set([
-            "CheckGroupExists",
-            "CheckMembership",
-            "CheckGroupPermission",
-            "GetStorageLimit",
-            "CheckFeatureEnabled",
-            "GetGroupRules"
-        ].map(method =>
-            `/circleup.group.v1.GroupService/${method}`
-        ));
-
-        if (!authAllowedMethods.has(call.getPath())) {
-            throw createGrpcError(
-                "Service is not authorized for this method",
-                grpc.status.PERMISSION_DENIED
-            );
-        }
-    }
-
-    return serviceName;
+    return {
+        mediaServiceKey,
+        locationServiceKey: locationServiceKey || null,
+        authServiceKey: authServiceKey || null,
+        messagingServiceKey: messagingServiceKey || null
+    };
 }
 
+export function createAuthenticateCall(env = process.env, authClient = supabaseAuth) {
+    const keyMap = new Map();
 
-// ==========================================
-// 6. AUTHENTICATE COMMON SUPABASE USER
-// ==========================================
+    const refreshKeys = (targetEnv = env) => {
+        const config = validateGroupAuthConfig(targetEnv);
+        keyMap.clear();
+        keyMap.set("media-service", config.mediaServiceKey);
+        if (config.locationServiceKey) {
+            keyMap.set("location-service", config.locationServiceKey);
+        }
+        if (config.authServiceKey) {
+            keyMap.set("auth-user-service", config.authServiceKey);
+        }
+        if (config.messagingServiceKey) {
+            keyMap.set("messaging-service", config.messagingServiceKey);
+        }
+    };
 
-async function authenticateUser(call) {
+    refreshKeys(env);
 
-    const authorization = getMetadataValue(
-        call,
-        "authorization"
-    );
+    function authenticateService(call) {
+        const serviceName = getMetadataValue(call, "x-service-name");
+        const serviceKey = getMetadataValue(call, "x-service-key");
+        const expectedKey = keyMap.get(serviceName);
 
-    const match =
-        authorization?.match(/^Bearer\s+([^\s,]+)$/i);
+        if (!expectedKey || !verifyHex64Key(serviceKey, expectedKey)) {
+            throw createGrpcError(
+                "Invalid service credentials",
+                grpc.status.UNAUTHENTICATED
+            );
+        }
 
-    if (!match) {
+        const allowlist = SERVICE_ALLOWLISTS.get(serviceName);
+        const methodPath = call?.getPath?.() || "";
 
-        throw createGrpcError(
-            "Access token is required",
-            grpc.status.UNAUTHENTICATED
-        );
+        if (!allowlist || !allowlist.has(methodPath)) {
+            throw createGrpcError(
+                `${serviceName} is not authorized to call ${methodPath || "this RPC"}`,
+                grpc.status.PERMISSION_DENIED
+            );
+        }
+
+        return serviceName;
     }
 
-    const token = match[1];
+    async function authenticateUser(call) {
+        const authorization = getMetadataValue(call, "authorization");
+        const match = authorization?.match(/^Bearer\s+([^\s,]+)$/i);
 
-    let result;
+        if (!match) {
+            throw createGrpcError(
+                "Access token is required",
+                grpc.status.UNAUTHENTICATED
+            );
+        }
 
-    try {
+        const token = match[1];
+        let result;
 
-        // Verify JWT using common Auth project
-        result = await supabaseAuth.auth.getUser(token);
-
-    } catch {
-
-        throw createGrpcError(
-            "Authentication service unavailable",
-            grpc.status.UNAVAILABLE
-        );
-    }
-
-    const { data, error } = result;
-
-    if (error) {
-
-        if (
-            error.status === 429 ||
-            error.status >= 500 ||
-            error.name === "AuthRetryableFetchError"
-        ) {
-
+        try {
+            result = await authClient.auth.getUser(token);
+        } catch {
             throw createGrpcError(
                 "Authentication service unavailable",
                 grpc.status.UNAVAILABLE
             );
         }
 
-        throw createGrpcError(
-            "Invalid or expired access token",
-            grpc.status.UNAUTHENTICATED
-        );
+        const { data, error } = result;
+
+        if (error) {
+            if (
+                error.status === 429 ||
+                error.status >= 500 ||
+                error.name === "AuthRetryableFetchError"
+            ) {
+                throw createGrpcError(
+                    "Authentication service unavailable",
+                    grpc.status.UNAVAILABLE
+                );
+            }
+
+            throw createGrpcError(
+                "Invalid or expired access token",
+                grpc.status.UNAUTHENTICATED
+            );
+        }
+
+        if (!data?.user?.id) {
+            throw createGrpcError(
+                "Authenticated user not found",
+                grpc.status.UNAUTHENTICATED
+            );
+        }
+
+        return data.user.id;
     }
 
-    if (!data?.user?.id) {
+    return async function authenticateCall(call, requireUser = true) {
+        const requestId = getMetadataValue(call, "x-request-id") || randomUUID();
+        if (call && typeof call === "object") {
+            call.requestId = requestId;
+        }
 
-        throw createGrpcError(
-            "Authenticated user not found",
-            grpc.status.UNAUTHENTICATED
-        );
-    }
+        const service = authenticateService(call);
 
-    return data.user.id;
-}
+        if (!requireUser) {
+            return {
+                service,
+                userId: null,
+                requestId
+            };
+        }
 
-
-// ==========================================
-// 7. MAIN GRPC AUTHENTICATION FUNCTION
-// ==========================================
-
-export async function authenticateCall(
-    call,
-    requireUser = true
-) {
-
-    // Verify internal microservice
-    const service = authenticateService(call);
-
-    // Service-only authentication
-    if (!requireUser) {
+        const userId = await authenticateUser(call);
 
         return {
             service,
-            userId: null
+            userId,
+            requestId
         };
+    };
+}
+
+let defaultAuthenticateCall = createAuthenticateCall(process.env, supabaseAuth);
+
+export async function authenticateCall(call, requireUser = true) {
+    if (!defaultAuthenticateCall) {
+        defaultAuthenticateCall = createAuthenticateCall(process.env, supabaseAuth);
     }
 
-    // Verify authenticated user
-    const userId = await authenticateUser(call);
+    return defaultAuthenticateCall(call, requireUser);
+}
 
-    return {
-        service,
-        userId
-    };
+export function resetDefaultGroupAuth() {
+    defaultAuthenticateCall = null;
 }

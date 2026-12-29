@@ -27,7 +27,7 @@ const targets = {
         "media-service",
         50054,
         "media.proto",
-        root => root.media.MediaService
+        root => root.circleup.media.v1.MediaService
     ]
 };
 

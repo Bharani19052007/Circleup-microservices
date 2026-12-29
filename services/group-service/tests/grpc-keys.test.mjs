@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
+import { devNull } from "node:os";
+
+process.env.DOTENV_CONFIG_PATH ||= devNull;
 
 import {
     DEPRECATED_AUTH_KEY_ALIAS,

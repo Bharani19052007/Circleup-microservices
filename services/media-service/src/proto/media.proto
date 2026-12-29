@@ -1,7 +1,6 @@
-
 syntax = "proto3";
 
-package media;
+package circleup.media.v1;
 
 // ==========================================
 // MEDIA SERVICE

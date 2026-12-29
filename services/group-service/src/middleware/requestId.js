@@ -1,19 +1,25 @@
-const SAFE_REQUEST_ID = /^[A-Za-z0-9._:-]{1,128}$/;
+import { randomUUID } from "node:crypto";
 
-const requestId = (req, res, next) => {
-    const id = req.headers["x-request-id"];
+const SAFE_REQUEST_ID_REGEX = /^[A-Za-z0-9._:-]{1,128}$/;
 
-    req.requestId = typeof id === "string" && SAFE_REQUEST_ID.test(id)
-        ? id
-        : "missing-request-id";
+const resolveRequestId = (incoming) => {
+    if (typeof incoming !== "string") {
+        return randomUUID();
+    }
+    const trimmed = incoming.trim();
+    return SAFE_REQUEST_ID_REGEX.test(trimmed) ? trimmed : randomUUID();
+};
 
-    res.setHeader("X-Request-Id", req.requestId);
+export const requestId = (req, res, next) => {
+    const id = resolveRequestId(req.headers["x-request-id"]);
+
+    req.requestId = id;
+    res.setHeader("X-Request-Id", id);
 
     const startTime = Date.now();
-
     res.on("finish", () => {
         // Log path only (never req.originalUrl) so query parameters/tokens are not recorded.
-        const log = {
+        console.log(JSON.stringify({
             timestamp: new Date().toISOString(),
             level: "info",
             service: "group-service",
@@ -21,10 +27,8 @@ const requestId = (req, res, next) => {
             method: req.method,
             path: req.path,
             statusCode: res.statusCode,
-            responseTime: `${Date.now() - startTime}ms`
-        };
-
-        console.log(JSON.stringify(log));
+            responseTimeMs: Date.now() - startTime
+        }));
     });
 
     next();

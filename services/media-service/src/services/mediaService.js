@@ -2,6 +2,7 @@ import { STORAGE_LIMIT_BYTES } from "../config/storageConfig.js";
 import supabase from "../config/supabase.js";
 import { randomUUID } from "crypto";
 import generateThumbnail from "../utils/thumbnail.js";
+import { AppError } from "../utils/grpcUtils.js";
 
 const BUCKET_NAME = "circle-up";
 
@@ -147,16 +148,25 @@ export const getGroupMedia = async (groupId) => {
 
 
 
-export const getMediaDownloadUrl = async (mediaId) => {
-
-    const { data: media, error } = await supabase
+export const getMediaById = async (mediaId) => {
+    const { data, error } = await supabase
         .from("media")
-        .select("*")
+        .select("id, group_id, uploaded_by, file_path, thumbnail_path, file_name, file_size, thumbnail_size, mime_type, created_at")
         .eq("id", mediaId)
-        .single();
+        .maybeSingle();
 
     if (error) {
         throw new Error(error.message);
+    }
+
+    return data;
+};
+
+export const getMediaDownloadUrl = async (mediaId, existingMedia = null) => {
+    const media = existingMedia ?? await getMediaById(mediaId);
+
+    if (!media) {
+        throw new AppError(404, "MEDIA_NOT_FOUND", "Media not found");
     }
 
     const { data: urlData, error: urlError } =
@@ -179,18 +189,12 @@ export const getMediaDownloadUrl = async (mediaId) => {
     };
 };
 
-export const deleteMedia = async (mediaId) => {
+export const deleteMedia = async (mediaId, existingMedia = null) => {
+    const media = existingMedia ?? await getMediaById(mediaId);
 
-    const { data: media, error: fetchError } = await supabase
-        .from("media")
-        .select("*")
-        .eq("id", mediaId)
-        .single();
-
-    if (fetchError) {
-        throw new Error(fetchError.message);
+    if (!media) {
+        throw new AppError(404, "MEDIA_NOT_FOUND", "Media not found");
     }
-
 
     const { error: storageError } = await supabase.storage
         .from(BUCKET_NAME)
@@ -203,11 +207,11 @@ export const deleteMedia = async (mediaId) => {
         throw new Error(storageError.message);
     }
 
-
     const { error: dbError } = await supabase
         .from("media")
         .delete()
-        .eq("id", mediaId);
+        .eq("id", media.id)
+        .eq("group_id", media.group_id);
 
     if (dbError) {
         throw new Error(dbError.message);

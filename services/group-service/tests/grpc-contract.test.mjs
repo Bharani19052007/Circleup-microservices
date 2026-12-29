@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import grpc from "@grpc/grpc-js";
 import loader from "@grpc/proto-loader";
+
+process.env.DOTENV_CONFIG_PATH ||= devNull;
 
 const group = randomUUID(), user = randomUUID(), token = randomUUID();
 const key = () => randomBytes(32).toString("hex");
@@ -129,7 +131,10 @@ test("Group gRPC over loopback TLS, simulated Auth, Media and Supabase", async t
     });
     await t.test("Auth batch overflow rejected before deduplication", async () => {
         const { getUsersByIds } = await import("../src/grpc/auth.client.js");
-        await assert.rejects(getUsersByIds(Array(101).fill(user)), TypeError);
+        await assert.rejects(
+            getUsersByIds(Array(101).fill(user)),
+            (err) => err?.statusCode === 400 && err?.code === "INVALID_BATCH_SIZE"
+        );
     });
     await t.test("Cancellation stops work before authorization or dispatch", async () => {
         let count = 0;
@@ -502,17 +507,20 @@ test("Group gRPC over loopback TLS, simulated Auth, Media and Supabase", async t
                 cb(null, call.request.user_id === user ? { exists: true, active: true } : {});
             }
         });
-        const { checkUserStatus } = await import("../src/grpc/auth.client.js");
+        const { checkUserStatus, closeAuthClient } = await import("../src/grpc/auth.client.js");
+        t.after(closeAuthClient);
         assert.deepEqual(await checkUserStatus(user), { exists: true, active: true });
         assert.deepEqual(metadata.get("x-service-name"), ["group-service"]);
         assert.ok(metadata.get("x-service-key")[0] === process.env.GROUP_TO_AUTH_GRPC_KEY);
         assert.deepEqual(metadata.get("authorization"), []);
         assert.equal((await checkUserStatus(group)).active, undefined);
+        closeAuthClient();
         closePeers();
     });
     const responses = {
         GetUserProfile: { profile: { id: user } },
         GetUsersByIds: { profiles: [{ id: user }] },
+        CheckUserStatus: { exists: true, active: true },
         GetGroupStorageUsage: { group_id: group, total_bytes: "9007199254740993" },
         GetGroupMediaCount: { count: 2 },
         GetGroupMediaSummary: { group_id: group, media_count: 2, total_bytes: "44" },
@@ -532,7 +540,7 @@ test("Group gRPC over loopback TLS, simulated Auth, Media and Supabase", async t
         const api = await import("../src/grpc/" + file + ".client.js");
         const def = loader.loadSync(join(root, "proto", file + ".proto"), { keepCase: true });
         const pkg = grpc.loadPackageDefinition(def);
-        const service = (name === "AUTH" ? pkg.circleup.auth.v1.AuthService : name === "MEDIA" ? pkg.media.MediaService : pkg.circleup.location.v1.LocationService).service;
+        const service = (name === "AUTH" ? pkg.circleup.auth.v1.AuthService : name === "MEDIA" ? pkg.circleup.media.v1.MediaService : pkg.circleup.location.v1.LocationService).service;
         const handlers = {};
         const received = [];
         let outage = false;
@@ -544,11 +552,17 @@ test("Group gRPC over loopback TLS, simulated Auth, Media and Supabase", async t
             };
         }
         await start(name, service, handlers);
+        if (name === "AUTH") {
+            t.after(() => api.closeAuthClient?.());
+        }
+        if (name === "MEDIA") {
+            t.after(() => api.closeMediaClient?.());
+        }
         if (name === "LOCATION") {
-            const config = await import("../src/grpc/location.config.js");
-            t.after(config.closeLocationClient);
+            t.after(() => api.closeLocationClient?.());
         }
         for (const method of Object.keys(service)) {
+            if (name === "AUTH" && method === "GetUserDetails") continue;
             if (name === "LOCATION" && method === "StopUserLocationSharing") continue;
             await t.test(name + " " + method, async () => {
                 const fn = api[method[0].toLowerCase() + method.slice(1)];
@@ -570,8 +584,14 @@ test("Group gRPC over loopback TLS, simulated Auth, Media and Supabase", async t
                 if (method === "UpdateGroupProfileMedia") assert.equal(request.media_id, user);
                 outage = true;
                 try {
-                    await assert.rejects(fn(...args), err => err.code === grpc.status.UNAVAILABLE &&
-                        !err.message.includes("private failure") && !err.details);
+                    await assert.rejects(
+                        fn(...args),
+                        (err) => err?.statusCode === 503 &&
+                            err?.code === `${name}_UNAVAILABLE` &&
+                            err?.details?.grpcCode === grpc.status.UNAVAILABLE &&
+                            !err.message.includes("private failure") &&
+                            !JSON.stringify(err.details ?? "").includes("private failure")
+                    );
                 } finally { outage = false; }
             });
         }

@@ -2,8 +2,7 @@ import 'dotenv/config';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import supabase from '../config/supabase.js';
-import { deleteGroupLocationData, stopMemberLocation } from '../grpc/location.client.js';
-import { getLocationClient } from '../grpc/location.config.js';
+import { deleteGroupLocationData, stopMemberLocation, closeLocationClient } from '../grpc/location.client.js';
 import { assertDistinctHexKey } from '../grpc/grpc.keys.js';
 
 const SUPPORTED_OPERATIONS = new Set(['StopMemberLocation', 'DeleteGroupLocationData']);
@@ -44,7 +43,6 @@ export async function processCleanupJob(job, deps = {}) {
             return status;
         }
     }
-
     let ok = false;
     try {
         let result;
@@ -75,7 +73,6 @@ async function runWorker() {
     }
     assertDistinctHexKey('GROUP_TO_LOCATION_GRPC_KEY', process.env.GROUP_TO_LOCATION_GRPC_KEY, { required: true });
 
-    const client = getLocationClient();
     let stopping = false;
     for (const signal of ['SIGINT', 'SIGTERM']) {
         process.on(signal, () => { stopping = true; });
@@ -103,7 +100,7 @@ async function runWorker() {
             }
         }
     } finally {
-        client.close();
+        closeLocationClient();
     }
 }
 

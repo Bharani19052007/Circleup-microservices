@@ -177,7 +177,6 @@ export async function updateGroup(groupId, userId, body) {
         }
 
         const trimmedDescription = body.description?.trim() || null;
-
         if (trimmedDescription && trimmedDescription.length > MAX_GROUP_DESCRIPTION_LENGTH) {
             throw createError(
                 `Group description cannot exceed ${MAX_GROUP_DESCRIPTION_LENGTH} characters`,

@@ -14,9 +14,9 @@ export const createLocationPin = async (
             group_id: groupId,
             latitude,
             longitude,
-            label
+            label: typeof label === 'string' ? label.trim() : label
         })
-        .select()
+        .select('id, user_id, group_id, latitude, longitude, label, created_at')
         .single()
 
     if (error) {
@@ -29,7 +29,7 @@ export const createLocationPin = async (
 export const getGroupPins = async (groupId) => {
     const { data, error } = await supabase
         .from('location_pins')
-        .select('*')
+        .select('id, user_id, group_id, latitude, longitude, label, created_at')
         .eq('group_id', groupId)
         .order('created_at', { ascending: false })
 

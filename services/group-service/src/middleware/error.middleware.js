@@ -31,12 +31,18 @@ export function errorHandler(err, req, res, next) {
         });
     }
 
+    if (Number.isInteger(err?.statusCode) && err.statusCode >= 400 && err.statusCode < 500) {
+        return res.status(err.statusCode).json({
+            success: false,
+            message: err.message || "Bad request"
+        });
+    }
+
     console.error("Unhandled REST error", {
         name: err?.name,
         code: err?.code,
         status: err?.status ?? err?.statusCode
     });
-
     return res.status(500).json({
         success: false,
         message: "Internal server error"
