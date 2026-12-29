@@ -71,8 +71,12 @@ export function createGroupHandlers(authenticateCall, deps = {}) {
             };
 
             try {
+                if (call.cancelled) return;
+
                 const identity = await authenticateCall(call, requireUser);
                 logMeta.requestId = identity?.requestId || logMeta.requestId;
+
+                if (call.cancelled) return;
 
                 if (!identity?.service) {
                     logGrpcServerEvent({ ...logMeta, grpcStatus: grpc.status.UNAUTHENTICATED });
@@ -104,9 +108,11 @@ export function createGroupHandlers(authenticateCall, deps = {}) {
                 }
 
                 const result = await handler(request, identity);
+                if (call.cancelled) return;
                 logGrpcServerEvent({ ...logMeta, grpcStatus: grpc.status.OK });
                 return callback(null, result);
             } catch (error) {
+                if (call.cancelled) return;
                 return handleGrpcError(error, callback, logMeta);
             }
         };

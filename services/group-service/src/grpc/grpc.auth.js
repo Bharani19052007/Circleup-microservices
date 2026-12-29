@@ -43,7 +43,7 @@ function getMetadataValue(call, key) {
         return null;
     }
 
-    return values[0].trim();
+    return values[0];
 }
 
 export function validateGroupAuthConfig(env = process.env) {
@@ -133,7 +133,7 @@ export function createAuthenticateCall(env = process.env, authClient = supabaseA
 
     async function authenticateUser(call) {
         const authorization = getMetadataValue(call, "authorization");
-        const match = authorization?.match(/^Bearer\s+(\S+)$/i);
+        const match = authorization?.match(/^Bearer\s+([^\s,]+)$/i);
 
         if (!match) {
             throw createGrpcError(

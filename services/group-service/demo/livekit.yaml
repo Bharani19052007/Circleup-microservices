@@ -1,0 +1,16 @@
+room:
+  auto_create: false
+# Verified on self-hosted LiveKit v1.14.1 with Redis: RemoveParticipant with
+# explicit revoke_token_ts revokes connected and already-absent participants
+# strictly when revoke_token_ts > token.nbf (Group uses nowSec + 1).
+# Does NOT close the pre-notification blind window before Group learns of a change.
+token_revocation:
+  enabled: true
+  ttl: 11m10s
+port: 7880
+rtc:
+  node_ip: 127.0.0.1
+  use_external_ip: false
+  enable_loopback_candidate: true
+  tcp_port: 17881
+  udp_port: 17882

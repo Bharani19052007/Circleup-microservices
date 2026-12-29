@@ -21,3 +21,7 @@
 **/*.crt
 **/node_modules
 **/.git
+**/certs/**
+**/*.csr
+**/*.pfx
+**/*.p12

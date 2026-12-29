@@ -23,7 +23,7 @@ const __dirname = path.dirname(__filename);
 const SERVICE_DIR = path.resolve(__dirname, "../..");
 const PROTO_PATH = path.resolve(__dirname, "../../../../proto/auth.proto");
 
-const grpcObject = loadProtoFile(PROTO_PATH);
+const grpcObject = loadProtoFile(PROTO_PATH, { defaults: false });
 const authProto = grpcObject.circleup?.auth?.v1;
 
 if (!authProto?.AuthService?.service) {
@@ -197,6 +197,18 @@ export async function getUsersByIds(userIds, options = {}) {
     return callAuth(
         "GetUsersByIds",
         { user_ids: normalizedIds },
+        options
+    );
+}
+
+export async function checkUserStatus(userId, options = {}) {
+    if (!isValidUuid(userId)) {
+        throw new AppError(400, "INVALID_USER_ID", "Invalid user ID");
+    }
+
+    return callAuth(
+        "CheckUserStatus",
+        { user_id: normalizeUuid(userId) },
         options
     );
 }

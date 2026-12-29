@@ -267,3 +267,82 @@ To connect Auth Laptop → Group Laptop safely across Tailscale (never via Tails
   - Migration `012` vs `013`: `012` returns `limit_bytes`/`used_bytes` as JSON numbers (safe up to `9007199254740991`) and returns `GROUP_NOT_FOUND` (mapped to `NOT_FOUND` in gRPC); `013` casts limits to `::TEXT`, requires `max_image_bytes >= 1`, and returns `null` (mapped to `PERMISSION_DENIED` in gRPC).
   - Migration `014` + `locationCleanup.js`: `locationCleanup.js` retries unknown `job.operation` values 8× instead of routing to `review`; no outbox retention/pruning or monitoring endpoint exists yet; rejoin-during-RPC race still requires Location membership-generation enforcement before production.
   - **Future Media deletion workflow (design only — `DeleteGroupMedia` stays disconnected)**: Mirror migration 014 with a dedicated `media_cleanup_outbox` table + `AFTER DELETE ON group_service.groups` trigger + separate worker process + idempotent `DeleteGroupMedia` retries + monitoring/retention, tested first against a disposable Supabase DB & bucket (see [docs/MEDIA_FIXTURE_PLAN.md](MEDIA_FIXTURE_PLAN.md)).
+
+## 2026-12-26 Group peer audit
+
+Read-only fetch and isolated source archives, Group HEAD f72e67a, origin/develop 5f688d4. Earlier snapshots remain historical.
+
+| Peer | Remote branch tip | Findings |
+|---|---|---|
+| Auth | feature/auth-user 51ae4007fd79ad4da7baa34876a3631d6977f84c | Client group.proto matches Group. Its six methods passed loopback TLS with synthetic directional key and mocked user/data. Client supports bounded retries of unavailable/deadline read calls and rejects production hostname override. Auth-local proto preserves both Group profile calls and adds two Media-only methods. |
+| Media | feature/media cf02df71af9939bdf83708701021d2e600d01d2f | media.proto matches. Remote group.proto differs and mediaServer still binds insecurely and exposes raw errors. Local hardening tests use existing uncommitted work. Require owner TLS, service-key allowlists, aligned Group proto and actor-bound REST authorization before integration. |
+| Location | feature/location 370dea6a92ca215882710b54c8d594b7281d8f1e | Group proto matches. Location proto differs in comment encoding. Reads verify JWT and actor and call Group membership over TLS. StopMemberLocation has only group and user IDs. Owner must coordinate generation-aware cleanup to avoid affecting rejoined members. |
+
+### 21 existing wire contracts
+
+Each row below uses the canonical request and response message names. For Group, Auth and Location the request and response are the method name followed by Request and Response. Media exceptions are explicit. Package, field numbers and canonical files remain unchanged.
+
+| Direction and service | Methods | Enforcement and response |
+|---|---|---|
+| Auth and Media to circleup.group.v1.GroupService | CheckGroupExists | service-only group UUID, exists boolean |
+| Auth, Media and Location to GroupService | CheckMembership | group and actor UUIDs, matching JWT, is_member and role. Only Location path |
+| Auth and Media to GroupService | CheckGroupPermission | permission string, OWNER upload/view/delete, MEMBER upload/view, unknown denied |
+| Auth and Media to GroupService | GetStorageLimit | membership-scoped storage, decimal strings for byte counts |
+| Auth and Media to GroupService | CheckFeatureEnabled, GetGroupRules | member-only migration 013, feature key or full feature map and optional limits |
+| Group to circleup.auth.v1.AuthService | GetUserProfile, GetUsersByIds | user_id or 1 to 100 user_ids, profile or profiles. No user token |
+| Group to media.MediaService | GetGroupStorageUsage, GetGroupMediaCount, GetGroupMediaSummary | GroupRequest to StorageUsageResponse, GroupMediaCountResponse, GroupMediaSummaryResponse |
+| Group to MediaService | GetMemberStorageUsage, GetGroupMedia | MemberStorageRequest to MemberStorageResponse, GroupRequest to GroupMediaResponse |
+| Group to MediaService | DeleteGroupMedia, GetGroupProfileMedia | GroupRequest to DeleteGroupMediaResponse or ProfileMediaResponse. Bulk deletion disconnected |
+| Group to MediaService | UpdateGroupProfileMedia, DeleteGroupProfileMedia | UpdateGroupProfileMediaRequest or GroupRequest to OperationResponse |
+| Group to circleup.location.v1.LocationService | GetGroupLiveLocations, GetGroupPins | group and user UUIDs with bearer, repeated locations or pins |
+| Group to LocationService | DeleteGroupLocationData, StopMemberLocation | service-only group UUID, plus user UUID for stop. Success and counters. Existing cleanup ownership unchanged |
+
+All protected Group calls require the JWT subject to equal user_id after service allowlisting. Missing, malformed or duplicate service metadata and invalid JWTs fail UNAUTHENTICATED. Forbidden paths and actor mismatch fail PERMISSION_DENIED. Invalid arguments fail INVALID_ARGUMENT. Membership and permission probes can return false. Rules deny nonmembers. Storage can return NOT_FOUND. Unexpected Group errors use generic INTERNAL. Media outbound clients require caller-side actor authorization and use UUIDs without JWT. They are not permission checks. Auth and Media omit proto defaults. Location includes defaults. Read and mutation clients use trusted CA, hostname verification, distinct keys and no automatic retries. Auth and Media deadlines are 5 seconds, Location defaults to 10 seconds. Cancellation prevents new Group handler work after authentication and suppresses late responses. In-flight database work is not aborted. Shutdown closes cached clients. Remote business semantics, populated responses, network ACLs and deadline recovery under load remain unverified.
+
+### Additional outgoing dependency
+
+Group calls the existing Auth Phase 2 circleup.auth.v1.AuthService/CheckUserStatus for current account access and reconciliation. UserStatusRequest has string user_id field 1. UserStatusResponse has bool exists field 1 and bool active field 2. Both must be true. Authenticate group-service with GROUP_TO_AUTH_GRPC_KEY over verified TLS without a user JWT. Auth must add Group to the existing Media-only method allowlist with its own directional credential and preserve Media access. No credential sharing. Group uses src/grpc/auth-status.proto separately until Auth and canonical definitions can be synchronized. No additional Group methods are justified. See [calling guide](LIVEKIT_INTEGRATION.md).
+
+## Phase 2 verified route inventory
+
+Source paths from src/app.js, src/routes and src/calls/http.js. Implicit HEAD and CORS OPTIONS excluded. The final seven are opt-in.
+
+| Method | Route | Authentication |
+|---|---|---|
+| GET | / | Public |
+| GET | /health | Public |
+| POST | /api/groups | JWT |
+| GET | /api/groups | JWT |
+| GET | /api/groups/:groupId/members | JWT |
+| DELETE | /api/groups/:groupId/members/:userId | JWT |
+| DELETE | /api/groups/:groupId/leave | JWT |
+| POST | /api/groups/:groupId/invitations | JWT |
+| GET | /api/groups/:groupId/invitations | JWT |
+| GET | /api/groups/:groupId | JWT |
+| PATCH | /api/groups/:groupId | JWT |
+| DELETE | /api/groups/:groupId | JWT |
+| PATCH | /api/groups/:groupId/transfer-ownership | JWT |
+| GET | /api/groups/:groupId/storage | JWT |
+| PATCH | /api/groups/:groupId/storage | JWT |
+| GET | /api/invitations | JWT |
+| POST | /api/invitations/join | JWT |
+| POST | /api/invitations/:invitationId/accept | JWT |
+| POST | /api/invitations/:invitationId/decline | JWT |
+| PATCH | /api/invitations/:invitationId/revoke | JWT |
+| POST | /api/groups/:groupId/calls | JWT |
+| GET | /api/groups/:groupId/calls/active | JWT |
+| GET | /api/groups/:groupId/calls/:callId | JWT |
+| POST | /api/groups/:groupId/calls/:callId/join | JWT |
+| POST | /api/groups/:groupId/calls/:callId/leave | JWT |
+| POST | /api/groups/:groupId/calls/:callId/end | JWT |
+| POST | /api/webhooks/livekit | LiveKit signature |
+
+The three feature branch tips above remained unchanged at Phase 2 refresh. All 22 paths retained their wire definitions, including the separate status projection. Loopback client tests now verify populated synthetic responses for the 15 original outbound calls, including int64 string precision, and preserve UNAVAILABLE while stripping upstream details. The status projection uses synthetic TLS status responses and no user JWT. Cancellation stops dispatch or late callbacks, without aborting an already submitted SQL request. DeleteGroupMedia remains disconnected. The approved calling policy allows both roles to start, and only the current OWNER to end. See [release gates](GROUP_RELEASE_REVIEW.md).
+
+Final fetch confirmed the same three branch tips. The archived Auth client passed all six methods again. Auth still wraps CheckUserStatus with withMediaServiceAuth. Group keeps its local projection because the root Auth proto still contains only the two profile RPCs.
+
+## Phase 3 peer refresh
+
+Fetch confirmed the full hashes in the Group peer audit above. The Auth-local UserStatusRequest and UserStatusResponse remain compatible with the Group projection, but CheckUserStatus is wrapped with withMediaServiceAuth. The root develop contract has only the two profile RPCs. Preserve distinct Group identity and credentials. No confirmed Group suspension/deletion notification exists. Proposed internal event fields and authorization are in [the integration guide](LIVEKIT_INTEGRATION.md). Require a durable Auth outbox, unique event UUID, monotonic per-user version, UTC timestamp, suspended/deleted state and acknowledgement only after durable deduplication. Reject stale versions, retry transient failures, recheck status before new admission and never grant access from a notification. No new API was added.
+
+Media still binds insecurely and returns internal error messages. The upload controller accepts uploadedBy in the body. Require owner confirmation of JWT-derived identity, TLS, keys, allowlists and canonical Group proto alignment. Location StopMemberLocation still has only group_id and user_id. Require a generation field plus a conditional receiver-side operation and stale-generation test. Keep destructive Media cleanup disconnected.

@@ -6,6 +6,7 @@ import dotenv from "dotenv";
 import healthRoutes from "./routes/health.routes.js";
 import groupRoutes from "./routes/group.routes.js";
 import invitationRoutes from "./routes/invitation.routes.js";
+import { configuration, mountCalls } from "./calls/http.js";
 import { requestId } from "./middleware/requestId.js";
 import { createRateLimiter } from "./middleware/rateLimit.js";
 import { errorHandler } from "./middleware/error.middleware.js";
@@ -23,7 +24,7 @@ const parseAllowedOrigins = (env = process.env) => {
 };
 
 /**
- * Create Group Service Express application with rate limiting, CORS allowlist, and JSON error handling.
+ * Create Group Service Express application with rate limiting, CORS allowlist, calling routes, and JSON error handling.
  */
 export function createApp(deps = {}) {
     const app = express();
@@ -44,6 +45,10 @@ export function createApp(deps = {}) {
             return callback(null, false);
         }
     }));
+
+    // Mount before express.json() so /api/webhooks/livekit receives its raw signed body.
+    mountCalls(app, deps.callsConfig ?? configuration(process.env), deps.callsOverrides);
+
     app.use(express.json({ limit: "32kb" }));
 
     app.use("/health", healthRoutes);

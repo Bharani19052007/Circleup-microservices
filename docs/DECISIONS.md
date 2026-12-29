@@ -68,3 +68,19 @@
 ## ADR-008: Distinguish Automated Loopback Tests from Live Integration Evidence
 - **Date**: 2026-12-24
 - **Decision**: Always report verification layers separately: (1) automated loopback TLS/mocked tests (51/51), (2) isolated live Docker empty-UUID tests (22/22), and (3) unverified populated-UUID reads, live mutations, and cross-service cutover.
+
+## ADR-014 Approved Group calling policy
+
+Group owns call lifecycle and authorization. OWNER and MEMBER may start, inspect, join, reconnect and leave one open call per group. Only the current OWNER may end it for everyone. Creation gives no termination privilege. Automatic cleanup retains its separate system path. Voice requires VOICE_CALLS, video requires both VOICE_CALLS and VIDEO_CALLS. Explicit true is required. An authenticated active member may leave and an owner may end even after feature loss. No ADMIN, call history listing, storage transfer or new Group RPC. Reuse Group membership and feature storage locally. The Auth Phase 2 status method is the only additional outgoing dependency. Fail closed while it is Media-only. Use a Group-local wire projection until coordinated proto alignment. See [integration guide](LIVEKIT_INTEGRATION.md).
+
+A failed participant check must not prevent later removals in that room. Keep sequential checks to bound Auth concurrency and retry incomplete reconciliation via webhook redelivery or the next sweep.
+
+## ADR-015 Two-stage LiveKit admission
+
+Preserve ADR-014 roles and flags. Issue a signaling-only grant for 60 seconds by default, configurable up to 300 seconds. Bind it to the membership generation and recheck authority before enabling media. Disable automatic room creation in the dedicated lab. The benefit is reduced original-grant exposure. The cost is webhook-dependent activation latency and an extra RoomService call. SDK-refreshed grants can still carry media authority. Production calling remains disabled pending an approved revocation design and signaling controls.
+
+## ADR-016 Self-hosted LiveKit token_revocation and residual blind-window gate
+
+- **Date**: 2026-12-26 (Phase 4)
+- **Context**: Empirical testing on isolated `livekit/livekit-server:v1.14.1` confirmed `token_revocation` (`enabled: true`) is implemented in self-hosted `config.Config`, and `RemoveParticipant` with `revokeTokenTs` returns `401 invalid token: revoked` for connected participants' original and media-enabled tokens. However, `v1.14.1` silently returns `200` without storing revocation for already-absent participants, rejects `nbf === revokeTokenTs` for ~1s on immediate rejoin, and cannot close the pre-notification blind window before Group learns of a suspension/deletion.
+- **Decision**: Pass `revokeTokenTs` (Unix epoch seconds `bigint`) in `evict()` unconditionally (safely ignored when server revocation is off) and enable `token_revocation` in `demo/livekit.yaml`. Keep production `LIVEKIT_ENABLED=false` until an Auth push notification contract (or managed LiveKit Cloud / approved admission-fenced proxy decision), distributed HA revocation verification, and signaling log redaction are completed.

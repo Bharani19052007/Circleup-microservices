@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-const SAFE_REQUEST_ID_REGEX = /^[A-Za-z0-9._-]{1,64}$/;
+const SAFE_REQUEST_ID_REGEX = /^[A-Za-z0-9._:-]{1,128}$/;
 
 const resolveRequestId = (incoming) => {
     if (typeof incoming !== "string") {
@@ -18,6 +18,7 @@ export const requestId = (req, res, next) => {
 
     const startTime = Date.now();
     res.on("finish", () => {
+        // Log path only (never req.originalUrl) so query parameters/tokens are not recorded.
         console.log(JSON.stringify({
             timestamp: new Date().toISOString(),
             level: "info",
@@ -32,3 +33,5 @@ export const requestId = (req, res, next) => {
 
     next();
 };
+
+export default requestId;

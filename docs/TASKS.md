@@ -61,3 +61,60 @@ Last updated: 2026-12-24
 - [ ] **Open follow-up PR (`develop...feature/group-grpc-integration`)** — Ready for creation via GitHub UI (`gh` CLI unavailable; do not merge without approval).
 - [x] **4-service integration test environment, migration/fixture & acceptance matrix plans** — Created [docs/INTEGRATION_TEST_ENVIRONMENT.md](INTEGRATION_TEST_ENVIRONMENT.md) and [docs/ACCEPTANCE_TEST_MATRIX.md](ACCEPTANCE_TEST_MATRIX.md) (local uncommitted planning docs; no resources provisioned, no migrations applied).
 - [ ] **Pending approvals / checkpoints** — Auth Phase 2 commit + fresh `AUTH_TO_GROUP_GRPC_KEY`, Option B test environment provisioning, missing SQL DDL exports (Auth base `profiles`, Location, Media), migration `015` application, cross-laptop firewall/port exposure, Media `getGroupMediaCount` fix, `DeleteGroupMedia` outbox design, and common container cutovers.
+
+## 2026-12-26 calling release gates
+
+- [x] Group calling module, SDK grants, signed webhooks, reconciliation, standalone lab and loopback tests.
+- [x] Prepare 016 and verify on embedded PostgreSQL. Preserve 015 unapplied.
+- [ ] Auth owner to authorize Group status reads and agree on revocation notification. Confirm retention and replay protections.
+- [ ] Coordinate replacement credentials and DNS, resolve Media TLS and Location cleanup generation gaps, validate restricted ingress.
+- [ ] Obtain schema and fixture approvals. Exercise deployed PostgREST, gateway webhook delivery, interactive demo, real devices and cross-laptop paths before rollout. See [integration guide](LIVEKIT_INTEGRATION.md).
+
+- [x] Both roles start, OWNER ends, dual video feature enforcement, signed callbacks, local voice/video REST flow, Docker lab and isolated PostgreSQL upgrade.
+- [ ] Resolve signaling query credentials, token replay, status access, immediate account notifications and forwarded gRPC drain fallback. Review [credential and deployment checklist](GROUP_RELEASE_REVIEW.md).
+
+- [x] Verify that failed participant removal still allows later removals in the same pass. See [final measurements](LIVEKIT_TEST_REPORT.md#final-verification).
+
+## Phase 3 security gates
+
+- [x] Reproduce refreshed-token audio exposure and validate original-grant restrictions, membership generation, delayed events, failures and clean snapshot tests.
+- [ ] Resolve replay of refreshed credentials and prove no unauthorized media under delay, outage, duplicate identity and reconnect conditions.
+- [ ] Approve a signaling transport policy and verify credential redaction at every ingress and telemetry sink.
+- [ ] Complete existing peer, database, replacement credential and cross-laptop gates in [release review](GROUP_RELEASE_REVIEW.md#phase-3-candidate).
+
+## Phase 4 status (2026-12-26)
+
+- [x] Empirically test self-hosted `livekit/livekit-server:v1.14.1` `token_revocation` + `revokeTokenTs`; wire `revokeTokenTs` into `evict()` and regression tests (`95/95` dev, `96/96` dev+Auth, `73/73` clean, `74/74` clean+Auth, `rc-phase4dev2` Docker smoke pass).
+- [x] Harden mid-session `services/group-service/src/middleware/requestId.js` (`req.path`, `x-request-id` regex) and expand staging manifest to 40 paths.
+- [x] Create persistent handover doc [docs/AGENT_HANDOVER.md](AGENT_HANDOVER.md) and revocation decision matrix in [docs/LIVEKIT_INTEGRATION.md](LIVEKIT_INTEGRATION.md).
+- [ ] Decide revocation architecture (Auth push + `token_revocation` vs Cloud evaluation vs admission-fenced proxy); address `v1.14.1` absent-participant no-op and pre-notification blind window.
+- [ ] Re-run native Chrome RTP delayed-webhook test once `LIVEKIT_BIN` is provisioned with `token_revocation` enabled, decide on redacting Tailscale IPs at `docs/GROUP_RELEASE_REVIEW.md:46`, and obtain staging/DB/rotation approvals.
+
+## Phase 5 status (2026-12-26)
+
+- [x] Diagnosed `circleup-team-group-service-1` `Restarting (1)` root cause (conflicting `AUTH_TO_GROUP_GRPC_KEY` vs deprecated `AUTH_SERVICE_GRPC_KEY` via `CircleUp-Group-gRPC/docker-compose.yml`).
+- [x] Tested multi-node LiveKit `v1.14.1` + `redis:7-alpine` AOF revocation, canary logging (`0` hits), and mock Auth notification receiver; drafted [docs/AUTH_LIFECYCLE_NOTIFICATIONS.md](AUTH_LIFECYCLE_NOTIFICATIONS.md).
+- [x] Refreshed teammate branches (Auth moved to `9fb8c07`; Location `370dea6`, Media `cf02df7` unchanged).
+- [ ] Approve safe repair of `circleup-team-group-service-1` using fresh rotated env (no conflicting aliases, localhost REST, hardened `requestId.js` image).
+- [ ] Investigate/resolve `livekit/livekit-server:v1.14.1` Trial 1 `200/200` revocation anomaly + absent-participant silent `200` no-op (evaluate newer LiveKit release, Cloud, or admission-fenced proxy).
+- [ ] Report Auth `9fb8c07` issues (`requestId.js` `req.originalUrl`, `0.0.0.0` REST binds, `AUTH_GRPC_ENABLED=true`, pending `CheckUserStatus` Group allowlist & push notifications) to Auth owner.
+
+## Phase 6 status (2026-12-26)
+
+- [x] Separated unrelated local Auth commit `7fabfc6` via clean detached release worktree based on `origin/feature/group-grpc-integration` (`f72e67a`; **73/73** clean tests, `0` npm vulns, `0` real secrets, Tailscale IPs redacted in `GROUP_RELEASE_REVIEW.md:46`).
+- [x] Prepared & Compose-validated external Group recovery package (localhost-only, `AUTH_TO_GROUP_GRPC_KEY` only, `/app/certs/circleup-ca.pem`, `LIVEKIT_ENABLED=false`).
+- [x] Diagnosed `circleup-team-auth-user-service-1` (`Restarting (1)`, `ENOENT: ./certs/auth-service.key` — cert/key missing and unmounted while `AUTH_GRPC_ENABLED=true`).
+- [x] Resolved LiveKit `v1.14.1` Trial 1 (`AccessToken.notBefore` SDK no-op + strict `>` same-second gap) and absent-participant revocation (`roomservice.go` revokes absent users with explicit `revokeTokenTs`); updated [AUTH_LIFECYCLE_NOTIFICATIONS.md](AUTH_LIFECYCLE_NOTIFICATIONS.md) with durable `eviction_status` ack semantics.
+- [x] Flagged `SUPABASE_SECRET_KEY` mismatch between Group (`len:42`) and `location-cleanup-worker` (`len:41`, matches Media) for coordinated rotation.
+- [ ] Approve release branch creation / 3-commit staging / push (keeping `7fabfc6` separate from Group PR).
+- [ ] Approve Group recovery execution with fresh rotated credentials and Auth owner fixes (`auth.crt`/`auth-service.key` mount or `AUTH_GRPC_ENABLED=false`, `requestId.js`, `CheckUserStatus` allowlist, `proto/auth.proto`, `0.0.0.0` binds, lifecycle push).
+- [ ] Follow-up Group calling change (when approved): pass `now + 1s` `revokeTokenTs`, call `evict()` on `leave` even when absent, update stale `service.js:36-39` comment, and rerun Chrome RTP replay test.
+- [ ] DB-owner read-only audit (`docs/016_call_prerequisites.sql` / `circleup-readonly-schema-audit.sql`) and separate approval for migrations `015`/`016`.
+
+## Phase 7 status (2026-12-26)
+
+- [x] Implemented `nowSec + 1` revocation cutoff, bounded legitimate-rejoin wait with full re-auth, concurrent `join`/`evict` check, unconditional `evict()` on `leave`, `sync()` disconnected unrevoked revocation, and `pendingRevocations` retry on `sweep()` (`service.js`, `demo/livekit.yaml`, `calls.test.mjs`).
+- [x] Verified TDD (`20/30` pre-fix → `30/30` post-fix), clean release regression (**`83/83`**), Phase 7 LiveKit `v1.14.1` + Redis AOF matrix (`401/401` same-second/absent/repeated/restarts, `200/200` fresh rejoin), and final RC image **`circleup-group-service:rc-p787976ec3`** (`docker-smoke.mjs` + conflict/canary/`stop -t 30` exit `0`).
+- [x] Updated recovery package (`group-recovery-p6`) to `rc-p787976ec3` (`config --quiet` exit `0`) and added concise Auth hand-off checklist to [AUTH_LIFECYCLE_NOTIFICATIONS.md](AUTH_LIFECYCLE_NOTIFICATIONS.md).
+- [ ] Rerun native Chrome RTP replay test once trusted `LIVEKIT_BIN` (or non-NAT Linux host) is available (Docker Desktop Windows loopback ICE PC failed with `could not establish pc connection`).
+- [ ] Approve release branch creation / 3-commit staging / push (keeping `7fabfc6` separate), coordinated credential rotation (incl. Group vs Worker/Media `SUPABASE_SECRET_KEY`), Group recovery execution, Auth fixes + lifecycle push, and DB-owner audit/`015`/`016` DDL.
