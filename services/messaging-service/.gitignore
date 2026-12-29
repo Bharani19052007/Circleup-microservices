@@ -1,0 +1,7 @@
+node_modules/
+.env
+.env.*
+!.env.example
+certs/*.key
+certs/*.pem
+coverage/

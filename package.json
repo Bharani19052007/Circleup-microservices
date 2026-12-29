@@ -1,0 +1,9 @@
+{
+  "name": "circleup-microservices",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test:integration": "node --test tests/integration/*.test.mjs"
+  }
+}

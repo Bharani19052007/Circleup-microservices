@@ -1,0 +1,11 @@
+**
+!package.json
+!package-lock.json
+!src/
+!migrations/
+src/config/migrate.js
+*.env
+.env*
+certs/
+tests/
+node_modules/

@@ -19,11 +19,12 @@ export const authorizeGroupMember = async (req, res, next) => {
             })
         }
 
-        // Forward the authenticated user's JWT to Group Service
+        // Forward the authenticated user's JWT and request ID to Group Service
         const response = await checkMembership(
             groupId,
             userId,
-            token
+            token,
+            { requestId: req.requestId }
         )
 
         if (response?.is_member !== true) {
@@ -37,15 +38,16 @@ export const authorizeGroupMember = async (req, res, next) => {
         next()
 
     } catch (error) {
-        console.error('Group gRPC error:', error.code)
+        const grpcCode = error?.details?.grpcCode ?? error?.code
+        console.error('Group gRPC error:', grpcCode)
 
-        if (error.code === grpc.status.UNAVAILABLE) {
+        if (grpcCode === grpc.status.UNAVAILABLE || error?.statusCode === 503) {
             return res.status(503).json({
                 message: 'Group Service is unavailable'
             })
         }
 
-        if (error.code === grpc.status.DEADLINE_EXCEEDED) {
+        if (grpcCode === grpc.status.DEADLINE_EXCEEDED || error?.statusCode === 504) {
             return res.status(504).json({
                 message: 'Group Service request timed out'
             })

@@ -1,0 +1,115 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CircleUp | Call lab</title>
+<style>
+body{margin:6vh auto;padding:0 1rem;max-width:900px;background:#101929;color:#edf6ff;font:16px system-ui}
+input,button{font:inherit;color:inherit;padding:.8rem;border:1px solid #385068;border-radius:.7rem;background:#1d3047;margin:.2rem}
+input{width:min(90%,23rem)}button{cursor:pointer}button:hover{background:#246056}
+:disabled{opacity:.45}output{display:block;color:#8df0cf;margin:1rem 0}
+video{width:min(100%,420px);border-radius:1rem}#end{background:#842947}
+</style>
+<h1>CircleUp &middot; Call lab</h1>
+<p>Owners and members can start calls. Only the owner can end for everyone. Use disposable accounts.</p>
+<input id="group" placeholder="Group UUID" aria-label="Group UUID">
+<input id="jwt" type="password" autocomplete="off" placeholder="Test user access token" aria-label="User token">
+<p><button id="voice">Start voice</button><button id="video">Start video</button>
+<button id="join">Join active call</button><button id="leave">Leave</button><button id="end" hidden>End for everyone</button></p>
+<button id="mic">Toggle microphone</button><button id="camera">Toggle camera</button>
+<output id="status" aria-live="polite">Disconnected</output>
+<div id="people"></div><section id="tracks"></section>
+<script src="/sdk.js"></script>
+<script>
+const el = id => document.getElementById(id);
+LivekitClient.setLogLevel("silent");
+let room, call, base, busy = false;
+function show(text) { el("status").textContent = text; }
+function render() {
+    el("people").textContent = room ? [room.localParticipant, ...room.remoteParticipants.values()]
+        .map(p => p.identity).join(" | ") : "";
+    for (const id of ["group","jwt","voice","video","join"]) el(id).disabled = busy || !!room;
+    for (const id of ["leave","mic","camera"]) el(id).disabled = busy || !room;
+    el("camera").hidden = !room || call?.call_type !== "video";
+    el("end").hidden = !room || call?.can_end !== true;
+    el("end").disabled = busy;
+}
+async function api(path, body, method = "POST") {
+    const response = await fetch(base + path, { method, headers: {
+        authorization: "Bearer " + el("jwt").value, "Content-Type": "application/json"
+    }, body: JSON.stringify(body) });
+    const result = await response.json();
+    if (!response.ok) throw { publicMessage: result.message || "Request failed" };
+    return result.data;
+}
+function cleanup() {
+    const old = room;
+    room = null;
+    old?.removeAllListeners();
+    old?.disconnect(true);
+    el("tracks").replaceChildren();
+    render();
+}
+function attach(track) {
+    const node = track.attach();
+    if (track.isLocal) node.muted = true;
+    el("tracks").append(node);
+}
+async function waitForMedia(client) {
+    for (let i = 0; i < 200; i++) {
+        const p = client.localParticipant.permissions;
+        if (p?.canPublish && p.canSubscribe) return;
+        if (client.state === "disconnected") break;
+        await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw Error("Media authorization unavailable");
+}
+async function connect(type) {
+    call = type ? await api("", {type}) : await api("/active", undefined, "GET");
+    const grant = await api("/" + call.id + "/join");
+    call = grant.call;
+    room = new LivekitClient.Room();
+    const E = LivekitClient.RoomEvent;
+    room.on(E.ConnectionStateChanged, show).on(E.ParticipantConnected, render)
+        .on(E.ParticipantDisconnected, render).on(E.TrackSubscribed, attach)
+        .on(E.TrackUnsubscribed, t => t.detach().forEach(n => n.remove()))
+        .on(E.LocalTrackPublished, p => { if (p.kind === "video") attach(p.track); })
+        .on(E.LocalTrackUnpublished, p => p.track?.detach().forEach(n => n.remove()))
+        .on(E.Disconnected, () => { cleanup(); show("Disconnected. Join again to reconnect"); });
+    try {
+        try { await room.connect(grant.url, grant.token); }
+        finally { delete grant.token; }
+        await waitForMedia(room);
+        await room.startAudio();
+        await room.localParticipant.setMicrophoneEnabled(true);
+        if (call.call_type === "video") await room.localParticipant.setCameraEnabled(true);
+    } catch (e) { cleanup(); throw e; }
+}
+async function action(id) {
+    if (busy) return;
+    busy = true;
+    render();
+    try {
+        const group = el("group").value.trim();
+        if (!/^[a-f0-9-]{36}$/i.test(group)) throw { publicMessage: "Enter a Group UUID" };
+        base = "http://127.0.0.1:3002/api/groups/" + group + "/calls";
+        if (id === "leave" || id === "end") {
+            if (!room) return;
+            try { await api("/" + call.id + "/" + id); show("Disconnected"); }
+            finally { if (id === "leave") cleanup(); }
+            if (id === "end") cleanup();
+        } else if (id === "mic" || id === "camera") {
+            const p = room.localParticipant;
+            if (id === "mic") await p.setMicrophoneEnabled(!p.isMicrophoneEnabled);
+            else await p.setCameraEnabled(!p.isCameraEnabled);
+            show("Mic " + (p.isMicrophoneEnabled ? "on" : "off") +  " | Camera " + (p.isCameraEnabled ? "on" : "off"));
+        } else await connect(id === "join" ? null : id);
+    } catch (e) {
+        const devices = { NotAllowedError: "Allow microphone or camera access to continue.",
+            NotFoundError: "No matching device.", NotReadableError: "Device unavailable or in use." };
+        show(e.publicMessage || devices[e.name] || "Connection failed. Check the Group API and LiveKit.");
+    } finally { busy = false; render(); }
+}
+document.querySelectorAll("button").forEach(b => b.onclick = () => action(b.id));
+window.addEventListener("pagehide", cleanup);
+render();
+</script>

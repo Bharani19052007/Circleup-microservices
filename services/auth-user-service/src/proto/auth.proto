@@ -1,39 +1,64 @@
+
 syntax = "proto3";
 
 package circleup.auth.v1;
 
 service AuthService {
+    rpc GetUserProfile (GetUserProfileRequest)
+        returns (GetUserProfileResponse);
 
-  rpc GetUserProfile (GetUserProfileRequest)
-      returns (GetUserProfileResponse);
+    rpc GetUsersByIds (GetUsersByIdsRequest)
+        returns (GetUsersByIdsResponse);
 
-  rpc GetUsersByIds (GetUsersByIdsRequest)
-      returns (GetUsersByIdsResponse);
+    rpc GetUserDetails (UserDetailsRequest)
+        returns (UserDetailsResponse);
+
+    rpc CheckUserStatus (UserStatusRequest)
+        returns (UserStatusResponse);
 }
 
 message GetUserProfileRequest {
-  string user_id = 1;
+    string user_id = 1;
 }
 
 message UserProfile {
-  string id = 1;
-  string email = 2;
-  string role = 3;
-  string full_name = 4;
-  string username = 5;
-  string bio = 6;
-  string avatar_url = 7;
-  string created_at = 8;
+    string id = 1;
+    string email = 2;
+    string role = 3;
+    string full_name = 4;
+    string username = 5;
+    string bio = 6;
+    string avatar_url = 7;
+    string created_at = 8;
 }
 
 message GetUserProfileResponse {
-  UserProfile profile = 1;
+    UserProfile profile = 1;
 }
 
 message GetUsersByIdsRequest {
-  repeated string user_ids = 1;
+    repeated string user_ids = 1;
 }
 
 message GetUsersByIdsResponse {
-  repeated UserProfile profiles = 1;
+    repeated UserProfile profiles = 1;
+}
+
+message UserDetailsRequest {
+    string user_id = 1;
+}
+
+message UserDetailsResponse {
+    string user_id = 1;
+    string username = 2;
+    string display_name = 3;
+}
+
+message UserStatusRequest {
+    string user_id = 1;
+}
+
+message UserStatusResponse {
+    bool exists = 1;
+    bool active = 2;
 }

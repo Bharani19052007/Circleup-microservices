@@ -1,110 +1,84 @@
+import * as groupClient from "../grpc/groupClient.js";
 
-import groupClient, {
-    createServiceMetadata
-} from "../grpc/groupClient.js";
+export async function checkGroupExists(groupId, options = {}) {
+    const response = await groupClient.checkGroupExists(groupId, options);
 
-function callGroupService(method, request) {
-    return new Promise((resolve, reject) => {
-        const metadata = createServiceMetadata();
-
-        groupClient[method](
-            request,
-            metadata,
-            (error, response) => {
-                if (error) {
-                    return reject(error);
-                }
-
-                resolve(response);
-            }
-        );
-    });
-}
-
-export async function checkGroupExists(groupId) {
-    const response = await callGroupService(
-        "CheckGroupExists",
-        { group_id: groupId }
-    );
-
-    if (!response.exists) {
+    if (!response?.exists) {
         throw new Error("Group does not exist");
     }
 
     return true;
 }
 
-export async function checkMembership(groupId, userId) {
-    const response = await callGroupService(
-        "CheckMembership",
-        {
-            group_id: groupId,
-            user_id: userId
-        }
-    );
+export async function checkMembership(groupId, userId, accessToken, options = {}) {
+    const response = await groupClient.checkMembership(groupId, userId, accessToken, options);
 
-    if (!response.is_member) {
+    if (!response?.is_member) {
         throw new Error("User is not a group member");
     }
 
-    return true;
+    return response;
 }
 
-export async function checkGroupPermission(
-    groupId,
-    userId,
-    permission
-) {
-    const response = await callGroupService(
-        "CheckGroupPermission",
-        {
-            group_id: groupId,
-            user_id: userId,
-            permission
-        }
+export async function checkGroupPermission(groupId, userId, permission, accessToken, options = {}) {
+    const response = await groupClient.checkGroupPermission(
+        groupId,
+        userId,
+        permission,
+        accessToken,
+        options
     );
 
-    if (!response.allowed) {
+    if (!response?.allowed) {
         throw new Error("Permission denied");
     }
 
     return true;
 }
 
-export async function getStorageLimit(groupId) {
-    const response = await callGroupService(
-        "GetStorageLimit",
-        { group_id: groupId }
+export async function getStorageLimit(groupId, userId, accessToken, options = {}) {
+    const response = await groupClient.getStorageLimit(
+        groupId,
+        userId,
+        accessToken,
+        options
     );
 
-    const limit = Number(response.storage_limit_bytes);
+    if (response?.limit_bytes == null) {
+        return null;
+    }
 
-    if (!Number.isSafeInteger(limit) || limit <= 0) {
+    const limit = Number(response.limit_bytes);
+    if (!Number.isSafeInteger(limit) || limit < 0) {
         throw new Error("Invalid group storage limit");
     }
 
-    return limit;
+    return {
+        groupId: response.group_id,
+        limitBytes: limit,
+        usedBytes: response.used_bytes != null ? Number(response.used_bytes) : null,
+        availableBytes: response.available_bytes != null ? Number(response.available_bytes) : null,
+        overLimit: Boolean(response.over_limit),
+        usageAvailable: Boolean(response.usage_available)
+    };
 }
 
-export async function checkFeatureEnabled(groupId, feature) {
-    const response = await callGroupService(
-        "CheckFeatureEnabled",
-        {
-            group_id: groupId,
-            feature
-        }
+export async function checkFeatureEnabled(groupId, userId, feature, accessToken, options = {}) {
+    const response = await groupClient.checkFeatureEnabled(
+        groupId,
+        userId,
+        feature,
+        accessToken,
+        options
     );
 
-    if (!response.enabled) {
+    if (!response?.enabled) {
         throw new Error("Feature is disabled for this group");
     }
 
     return true;
 }
 
-export async function getGroupRules(groupId) {
-    return callGroupService(
-        "GetGroupRules",
-        { group_id: groupId }
-    );
+export async function getGroupRules(groupId, userId, accessToken, options = {}) {
+    return groupClient.getGroupRules(groupId, userId, accessToken, options);
 }

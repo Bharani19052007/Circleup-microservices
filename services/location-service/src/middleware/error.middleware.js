@@ -1,14 +1,28 @@
 const errorHandler = (err, req, res, next) => {
-    console.error('Error:', err.message)
-    console.error('Error code:', err.code)
-
     if (res.headersSent) {
-        return next(err)
+        return next(err);
     }
 
-    res.status(500).json({
-        message: 'Internal server error'
-    })
-}
+    if (err?.type === "entity.too.large") {
+        return res.status(413).json({
+            success: false,
+            message: "Request payload too large"
+        });
+    }
 
-export default errorHandler
+    if (err?.type === "entity.parse.failed" || err instanceof SyntaxError) {
+        return res.status(400).json({
+            success: false,
+            message: "Invalid JSON request body"
+        });
+    }
+
+    console.error("Location Error:", err?.code || err?.name || "INTERNAL");
+
+    return res.status(500).json({
+        success: false,
+        message: "Internal server error"
+    });
+};
+
+export default errorHandler;

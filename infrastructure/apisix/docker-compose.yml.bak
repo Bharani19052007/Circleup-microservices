@@ -1,0 +1,61 @@
+
+services:
+  etcd:
+    image: quay.io/coreos/etcd:v3.5.21
+    container_name: circleup-etcd
+    restart: unless-stopped
+    command:
+      - /usr/local/bin/etcd
+      - --name
+      - etcd0
+      - --data-dir
+      - /etcd-data
+      - --listen-client-urls
+      - http://0.0.0.0:2379
+      - --advertise-client-urls
+      - http://etcd:2379
+    volumes:
+      - etcd_data:/etcd-data
+    networks:
+      - apisix-internal
+    healthcheck:
+      test:
+        - CMD
+        - /usr/local/bin/etcdctl
+        - endpoint
+        - health
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  apisix:
+    image: apache/apisix:3.21.0-debian
+    container_name: circleup-apisix
+    restart: unless-stopped
+    depends_on:
+      etcd:
+        condition: service_healthy
+    env_file:
+      - .env
+    volumes:
+      - ./conf/config.yaml:/usr/local/apisix/conf/config.yaml:ro
+    ports:
+      - "9080:9080"
+      - "9443:9443"
+      - "127.0.0.1:9180:9180"
+    networks:
+      apisix-internal: {}
+      circleup-network:
+        ipv4_address: 172.20.0.10
+
+volumes:
+  etcd_data:
+
+networks:
+  apisix-internal:
+    driver: bridge
+    internal: true
+
+  circleup-network:
+    external: true
+    name: circleup-network

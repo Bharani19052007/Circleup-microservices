@@ -1,5 +1,7 @@
 import supabase from '../config/supabase.js'
 
+const LIVE_LOCATION_SELECT = 'user_id, group_id, latitude, longitude, is_active, started_at, updated_at, expires_at'
+
 export const startLiveLocation = async (
     userId,
     groupId,
@@ -27,7 +29,7 @@ export const startLiveLocation = async (
         }, {
             onConflict: 'user_id,group_id'
         })
-        .select()
+        .select(LIVE_LOCATION_SELECT)
         .single()
 
     if (error) throw error
@@ -54,7 +56,7 @@ export const updateLiveLocation = async (
         .eq('group_id', groupId)
         .eq('is_active', true)
         .gt('expires_at', now)
-        .select()
+        .select(LIVE_LOCATION_SELECT)
         .maybeSingle()
 
     if (error) {
@@ -67,24 +69,31 @@ export const updateLiveLocation = async (
 export const stopLiveLocation = async (userId, groupId) => {
     const now = new Date().toISOString()
 
+    // Delete live_locations row so exact GPS coordinates are not retained after sharing stops
     const { data, error } = await supabase
         .from('live_locations')
-        .update({
-            is_active: false,
-            updated_at: now
-        })
+        .delete()
         .eq('user_id', userId)
         .eq('group_id', groupId)
         .eq('is_active', true)
-        .gt('expires_at', now)
-        .select()
+        .select('id, user_id, group_id')
         .maybeSingle()
 
     if (error) {
         throw error
     }
 
-    return data
+    if (!data) {
+        return null
+    }
+
+    return {
+        id: data.id,
+        user_id: data.user_id,
+        group_id: data.group_id,
+        is_active: false,
+        updated_at: now
+    }
 }
 
 export const getGroupLiveLocations = async (groupId) => {
@@ -104,23 +113,26 @@ export const getGroupLiveLocations = async (groupId) => {
     return data
 }
 
-export const stopUserLocationSharing = async (userId) => {
+export const stopUserLocationSharing = async (userId, reason = 'ACCOUNT_SUSPENSION') => {
     if (!userId) {
         throw new Error('User ID is required')
     }
 
     const { count, error } = await supabase
         .from('live_locations')
-        .update({
-            is_active: false,
-            updated_at: new Date().toISOString()
-        }, {
-            count: 'exact'
-        })
+        .delete({ count: 'exact' })
         .eq('user_id', userId)
-        .eq('is_active', true)
 
     if (error) throw error
+
+    if (reason === 'ACCOUNT_DELETION') {
+        const { error: pinDeleteError } = await supabase
+            .from('location_pins')
+            .delete()
+            .eq('user_id', userId)
+
+        if (pinDeleteError) throw pinDeleteError
+    }
 
     return {
         success: true,
@@ -150,17 +162,19 @@ export const deleteGroupLocationData = async (groupId) => {
 export const stopMemberLocation = async (groupId, userId) => {
     const { count, error } = await supabase
         .from('live_locations')
-        .update({
-            is_active: false,
-            updated_at: new Date().toISOString()
-        }, {
-            count: 'exact'
-        })
+        .delete({ count: 'exact' })
         .eq('group_id', groupId)
         .eq('user_id', userId)
-        .eq('is_active', true)
 
     if (error) throw error
+
+    const { error: pinDeleteError } = await supabase
+        .from('location_pins')
+        .delete()
+        .eq('group_id', groupId)
+        .eq('user_id', userId)
+
+    if (pinDeleteError) throw pinDeleteError
 
     return {
         success: true,

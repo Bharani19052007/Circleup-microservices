@@ -11,6 +11,17 @@ function createError(message, statusCode) {
     return error;
 }
 
+export function isDuplicatePendingInvitationError(error) {
+    if (error?.code !== "23505") {
+        return false;
+    }
+
+    const constraintPattern = /(^|[^a-z0-9_])uq_pending_group_recipient([^a-z0-9_]|$)/i;
+    return [error.constraint, error.message, error.details].some(
+        (value) => typeof value === "string" && constraintPattern.test(value)
+    );
+}
+
 // Create group invitation
 export async function createInvitation(
     groupId,
@@ -47,25 +58,11 @@ if (!userId) {
         );
     }
 
-    // 4. Check group ownership
-    const group =
-        await invitationRepository.findOwnedGroup(
-            groupId,
-            userId
-        );
-
-    if (!group) {
-        throw createError(
-            "Group not found or access denied", 404
-        );
-    }
-
-    // 5. Initialize invitation variables
+    // 4. Initialize and validate invitation input before database queries
     let normalizedRecipient = null;
     let token = null;
     let tokenHash = null;
 
-    // 6. Validate email
     if (inviteType === "EMAIL") {
 
         if (typeof recipient !== "string") {
@@ -80,14 +77,13 @@ if (!userId) {
         const emailRegex =
             /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-        if (!emailRegex.test(normalizedRecipient)) {
+        if (normalizedRecipient.length > 254 || !emailRegex.test(normalizedRecipient)) {
             throw createError(
                 "Invalid email address", 400
             );
         }
     }
 
-    // 7. Validate phone number
     if (inviteType === "PHONE") {
 
         if (typeof recipient !== "string") {
@@ -105,6 +101,19 @@ if (!userId) {
                 "Phone must include country code", 400
             );
         }
+    }
+
+    // 5. Check group ownership
+    const group =
+        await invitationRepository.findOwnedGroup(
+            groupId,
+            userId
+        );
+
+    if (!group) {
+        throw createError(
+            "Group not found or access denied", 404
+        );
     }
 
     // 8. Generate secure link token
@@ -164,12 +173,7 @@ try {
 } catch (error) {
 
     // Check duplicate pending invitation
-    if (
-        error.code === "23505" &&
-        error.message?.includes(
-            '"uq_pending_group_recipient"'
-        )
-    ) {
+    if (isDuplicatePendingInvitationError(error)) {
         throw createError(
             "A pending invitation already exists for this recipient",
             409

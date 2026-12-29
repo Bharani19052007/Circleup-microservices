@@ -4,11 +4,15 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 
 import app from "./app.js";
+import { closePeers } from "./grpc/peer.client.js";
 
 import {
     startGrpcServer,
     stopGrpcServer
 } from "./grpc/grpc.server.js";
+import { closeLocationClient } from "./grpc/location.client.js";
+import { closeAuthClient } from "./grpc/auth.client.js";
+import { closeMediaClient } from "./grpc/media.client.js";
 
 
 // ==========================================
@@ -47,6 +51,7 @@ async function startServers() {
     httpServer.listen(PORT);
 
     await once(httpServer, "listening");
+    app.locals.calls?.start();
 
     console.log("====================================");
     console.log("CircleUp Group Microservice");
@@ -106,8 +111,19 @@ async function shutdown() {
 
     stopping = true;
 
+    // Even a stalled dependency must not outlive the container stop budget.
+    const watchdog = setTimeout(() => {
+        console.error("Group shutdown deadline exceeded");
+        process.exit(1);
+    }, 25000);
+    watchdog.unref();
+
     console.log("====================================");
     console.log("Shutting down Group Service...");
+
+    closeLocationClient();
+    closeAuthClient();
+    closeMediaClient();
 
     await Promise.all([
         stopRestServer(),
@@ -117,6 +133,13 @@ async function shutdown() {
             : Promise.resolve()
     ]);
 
+    await app.locals.calls?.stop();
+    closePeers();
+    closeLocationClient();
+    clearTimeout(watchdog);
+    // Some TLS forwarding sockets outlive grpc-js forceShutdown. After the
+    // application has drained, allow one second to flush before closing them.
+    setTimeout(() => process.exit(process.exitCode ?? 0), 1000).unref();
     console.log("All servers stopped");
     console.log("====================================");
 }

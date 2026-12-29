@@ -1,15 +1,9 @@
-import * as groupGrpcService
-    from "./group.grpc.service.js";
-
+import { randomUUID } from "node:crypto";
+import * as groupGrpcService from "./group.grpc.service.js";
 import { grpc } from "./grpc.config.js";
+import { logGrpcServerEvent } from "../utils/grpcUtils.js";
 
-
-// ==========================================
-// COMMON ERROR HANDLER
-// ==========================================
-
-function handleGrpcError(error, callback) {
-
+function handleGrpcError(error, callback, meta) {
     const allowedCodes = [
         grpc.status.INVALID_ARGUMENT,
         grpc.status.NOT_FOUND,
@@ -20,7 +14,7 @@ function handleGrpcError(error, callback) {
     ];
 
     if (allowedCodes.includes(error?.code)) {
-
+        logGrpcServerEvent({ ...meta, grpcStatus: error.code });
         return callback({
             code: error.code,
             details: error.message
@@ -32,51 +26,72 @@ function handleGrpcError(error, callback) {
         code: error?.code
     });
 
+    logGrpcServerEvent({ ...meta, grpcStatus: grpc.status.INTERNAL });
+
     return callback({
         code: grpc.status.INTERNAL,
         details: "Internal server error"
     });
 }
 
-
-// ==========================================
-// CREATE AUTHENTICATED GRPC HANDLERS
-// ==========================================
-
-export function createGroupHandlers(authenticateCall) {
-
+export function createGroupHandlers(authenticateCall, deps = {}) {
     if (typeof authenticateCall !== "function") {
-        throw new Error(
-            "gRPC authentication function is required"
-        );
+        throw new Error("gRPC authentication function is required");
     }
 
-    // Common request handler
-    function handleRequest(handler, requireUser = true) {
+    const svc = {
+        checkGroupExists: deps.checkGroupExists ?? groupGrpcService.checkGroupExists,
+        checkMembership: deps.checkMembership ?? groupGrpcService.checkMembership,
+        checkGroupPermission: deps.checkGroupPermission ?? groupGrpcService.checkGroupPermission,
+        getStorageLimit: deps.getStorageLimit ?? groupGrpcService.getStorageLimit,
+        checkFeatureEnabled: deps.checkFeatureEnabled ?? groupGrpcService.checkFeatureEnabled,
+        getGroupRules: deps.getGroupRules ?? groupGrpcService.getGroupRules
+    };
 
+    function handleRequest(methodName, handler, requireUser = true) {
         return async (call, callback) => {
+            const startedAt = Date.now();
+            const callerValues = call?.metadata?.get?.("x-service-name");
+            const callerService =
+                Array.isArray(callerValues) && callerValues.length === 1 && typeof callerValues[0] === "string"
+                    ? callerValues[0].trim()
+                    : "unknown";
+            const reqValues = call?.metadata?.get?.("x-request-id");
+            const initialRequestId =
+                Array.isArray(reqValues) && reqValues.length === 1 && typeof reqValues[0] === "string"
+                    ? reqValues[0].trim()
+                    : randomUUID();
+
+            const logMeta = {
+                service: "group-service",
+                callerService,
+                rpcMethod: call?.getPath?.() || methodName,
+                requestId: initialRequestId,
+                startedAt
+            };
 
             try {
+                if (call.cancelled) return;
 
-                // Verify calling service and user identity
-                const identity = await authenticateCall(
-                    call,
-                    requireUser
-                );
+                const identity = await authenticateCall(call, requireUser);
+                logMeta.requestId = identity?.requestId || logMeta.requestId;
+
+                if (call.cancelled) return;
 
                 if (!identity?.service) {
+                    logGrpcServerEvent({ ...logMeta, grpcStatus: grpc.status.UNAUTHENTICATED });
                     return callback({
                         code: grpc.status.UNAUTHENTICATED,
                         details: "Service authentication required"
                     });
                 }
 
+                logMeta.callerService = identity.service;
                 const request = call.request ?? {};
 
-                // Prevent user identity impersonation
                 if (requireUser) {
-
                     if (!identity.userId) {
+                        logGrpcServerEvent({ ...logMeta, grpcStatus: grpc.status.UNAUTHENTICATED });
                         return callback({
                             code: grpc.status.UNAUTHENTICATED,
                             details: "User authentication required"
@@ -84,6 +99,7 @@ export function createGroupHandlers(authenticateCall) {
                     }
 
                     if (request.user_id !== identity.userId) {
+                        logGrpcServerEvent({ ...logMeta, grpcStatus: grpc.status.PERMISSION_DENIED });
                         return callback({
                             code: grpc.status.PERMISSION_DENIED,
                             details: "User identity mismatch"
@@ -91,117 +107,55 @@ export function createGroupHandlers(authenticateCall) {
                     }
                 }
 
-                const result = await handler(
-                    request,
-                    identity
-                );
-
+                const result = await handler(request, identity);
+                if (call.cancelled) return;
+                logGrpcServerEvent({ ...logMeta, grpcStatus: grpc.status.OK });
                 return callback(null, result);
-
             } catch (error) {
-
-                return handleGrpcError(error, callback);
+                if (call.cancelled) return;
+                return handleGrpcError(error, callback, logMeta);
             }
         };
     }
 
-
-    // ======================================
-    // 1. CHECK GROUP EXISTS
-    // ======================================
-
     const CheckGroupExists = handleRequest(
-        async (request) => {
-
-            return groupGrpcService.checkGroupExists(
-                request.group_id
-            );
-
-        },
+        "CheckGroupExists",
+        async (request) => svc.checkGroupExists(request.group_id),
         false
     );
 
-
-    // ======================================
-    // 2. CHECK MEMBERSHIP
-    // ======================================
-
     const CheckMembership = handleRequest(
-        async (request, identity) => {
-
-            return groupGrpcService.checkMembership(
-                request.group_id,
-                identity.userId
-            );
-        }
+        "CheckMembership",
+        async (request, identity) => svc.checkMembership(request.group_id, identity.userId)
     );
-
-
-    // ======================================
-    // 3. CHECK GROUP PERMISSION
-    // ======================================
 
     const CheckGroupPermission = handleRequest(
-        async (request, identity) => {
-
-            return groupGrpcService.checkGroupPermission(
-                request.group_id,
-                identity.userId,
-                request.permission
-            );
-        }
+        "CheckGroupPermission",
+        async (request, identity) => svc.checkGroupPermission(
+            request.group_id,
+            identity.userId,
+            request.permission
+        )
     );
-
-
-    // ======================================
-    // 4. GET STORAGE LIMIT
-    // ======================================
 
     const GetStorageLimit = handleRequest(
-        async (request, identity) => {
-
-            return groupGrpcService.getStorageLimit(
-                request.group_id,
-                identity.userId
-            );
-        }
+        "GetStorageLimit",
+        async (request, identity) => svc.getStorageLimit(request.group_id, identity.userId)
     );
-
-
-    // ======================================
-    // 5. CHECK FEATURE ENABLED
-    // ======================================
 
     const CheckFeatureEnabled = handleRequest(
-        async (request, identity) => {
-
-            return groupGrpcService.checkFeatureEnabled(
-                request.group_id,
-                identity.userId,
-                request.feature
-            );
-        }
+        "CheckFeatureEnabled",
+        async (request, identity) => svc.checkFeatureEnabled(
+            request.group_id,
+            identity.userId,
+            request.feature
+        )
     );
-
-
-    // ======================================
-    // 6. GET GROUP RULES
-    // ======================================
 
     const GetGroupRules = handleRequest(
-        async (request, identity) => {
-
-            return groupGrpcService.getGroupRules(
-                request.group_id,
-                identity.userId
-            );
-        }
+        "GetGroupRules",
+        async (request, identity) => svc.getGroupRules(request.group_id, identity.userId)
     );
-
-
-    // ======================================
-    // EXPORT ALL GRPC HANDLERS
-    // ======================================
 
     return {
         CheckGroupExists,

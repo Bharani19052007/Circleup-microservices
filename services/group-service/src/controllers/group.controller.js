@@ -23,11 +23,16 @@ export async function createGroup(req, res) {
 
     } catch (error) {
 
-        console.error("Create group error:", error.message);
-
         const statusCode = [400, 401, 403, 409].includes(
-            error.statusCode
+            error?.statusCode
         ) ? error.statusCode : 500;
+
+        if (statusCode === 500) {
+            console.error("Create group failed", {
+                name: error?.name,
+                code: error?.code
+            });
+        }
 
         return res.status(statusCode).json({
             success: false,
@@ -57,13 +62,15 @@ export async function getMyGroups(req, res) {
 
     } catch (error) {
 
-        console.error(
-            "Get groups error:",
-            error.message
-        );
-
         const statusCode =
-            error.statusCode === 401 ? 401 : 500;
+            error?.statusCode === 401 ? 401 : 500;
+
+        if (statusCode === 500) {
+            console.error("Get groups failed", {
+                name: error?.name,
+                code: error?.code
+            });
+        }
 
         return res.status(statusCode).json({
             success: false,
@@ -97,15 +104,17 @@ export async function getGroupById(req, res) {
 
     } catch (error) {
 
-        console.error(
-            "Get group details error:",
-            error.message
-        );
-
         const statusCode =
-            [400, 401, 404].includes(error.statusCode)
+            [400, 401, 404].includes(error?.statusCode)
                 ? error.statusCode
                 : 500;
+
+        if (statusCode === 500) {
+            console.error("Get group details failed", {
+                name: error?.name,
+                code: error?.code
+            });
+        }
 
         return res.status(statusCode).json({
             success: false,
@@ -139,15 +148,17 @@ export async function updateGroup(req, res) {
 
     } catch (error) {
 
-        console.error(
-            "Update group error:",
-            error.message
-        );
-
         const statusCode =
-            [400, 401, 404].includes(error.statusCode)
+            [400, 401, 404].includes(error?.statusCode)
                 ? error.statusCode
                 : 500;
+
+        if (statusCode === 500) {
+            console.error("Update group failed", {
+                name: error?.name,
+                code: error?.code
+            });
+        }
 
         return res.status(statusCode).json({
             success: false,
@@ -179,15 +190,17 @@ export async function deleteGroup(req, res) {
 
     } catch (error) {
 
-        console.error(
-            "Delete group error:",
-            error.message
-        );
-
         const statusCode =
-            [400, 401, 404].includes(error.statusCode)
+            [400, 401, 404].includes(error?.statusCode)
                 ? error.statusCode
                 : 500;
+
+        if (statusCode === 500) {
+            console.error("Delete group failed", {
+                name: error?.name,
+                code: error?.code
+            });
+        }
 
         return res.status(statusCode).json({
             success: false,
@@ -221,15 +234,17 @@ export async function getGroupMembers(req, res) {
 
     } catch (error) {
 
-        console.error(
-            "Get group members error:",
-            error.message
-        );
-
         const statusCode =
-            [400, 401, 404].includes(error.statusCode)
+            [400, 401, 404].includes(error?.statusCode)
                 ? error.statusCode
                 : 500;
+
+        if (statusCode === 500) {
+            console.error("Get group members failed", {
+                name: error?.name,
+                code: error?.code
+            });
+        }
 
         return res.status(statusCode).json({
             success: false,
