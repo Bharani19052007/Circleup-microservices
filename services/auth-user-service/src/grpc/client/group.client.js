@@ -218,7 +218,7 @@ const validateUserContext = (userId, accessToken) => {
     };
 };
 
-const createMetadata = (accessToken = null) => {
+const createMetadata = (accessToken = null, requestId = null) => {
     const serviceKey =
         process.env.AUTH_TO_GROUP_GRPC_KEY?.trim();
 
@@ -244,6 +244,10 @@ const createMetadata = (accessToken = null) => {
 
     metadata.set("x-service-name", "auth-user-service");
     metadata.set("x-service-key", serviceKey);
+
+    if (typeof requestId === "string" && requestId.trim()) {
+        metadata.set("x-request-id", requestId.trim());
+    }
 
     if (accessToken) {
         metadata.set("authorization", `Bearer ${accessToken}`);
@@ -368,24 +372,54 @@ const invokeGroupRpc = async (
     accessToken = null,
     options = {}
 ) => {
+    const requestId = typeof options.requestId === "string" && options.requestId.trim()
+        ? options.requestId.trim()
+        : null;
     const client = getGroupClient();
-    const metadata = createMetadata(accessToken);
+    const metadata = createMetadata(accessToken, requestId);
     const deadlineMs = getDeadlineMs(options.deadlineMs);
     const { maxAttempts, retryDelayMs } = resolveRetryConfig(options);
 
     let lastError = null;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        const startedAt = Date.now();
         try {
-            return await invokeGroupRpcOnce(
+            const response = await invokeGroupRpcOnce(
                 client,
                 method,
                 request,
                 metadata,
                 deadlineMs
             );
+
+            console.log(JSON.stringify({
+                timestamp: new Date().toISOString(),
+                level: "info",
+                service: "auth-user-service",
+                targetService: "group-service",
+                requestId: requestId || "internal",
+                rpcMethod: method,
+                grpcStatus: grpc.status.OK,
+                attempt,
+                responseTimeMs: Date.now() - startedAt
+            }));
+
+            return response;
         } catch (error) {
             lastError = error;
+
+            console.warn(JSON.stringify({
+                timestamp: new Date().toISOString(),
+                level: "warn",
+                service: "auth-user-service",
+                targetService: "group-service",
+                requestId: requestId || "internal",
+                rpcMethod: method,
+                grpcStatus: error?.code ?? "ERROR",
+                attempt,
+                responseTimeMs: Date.now() - startedAt
+            }));
 
             const shouldRetry =
                 attempt < maxAttempts && RETRYABLE_GRPC_CODES.has(error?.code);

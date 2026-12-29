@@ -2,7 +2,13 @@ node_modules/
 .env
 .env.*
 !.env.example
+!.env.integration.example
 dist/
 build/
-services/auth-user-service/certs/*.key
-services/auth-user-service/certs/*.csr
+services/*/certs/*.key
+services/*/certs/*.csr
+services/*/certs/*.ext
+services/*/certs/*.srl
+services/group-service/certs/
+services/location-service/certs/
+services/media-service/certs/*.crt

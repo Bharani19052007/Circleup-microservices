@@ -35,7 +35,8 @@ const {
 } = await import(`${SERVICE_DIR}/src/grpc/grpc.server.js`);
 const {
     withGroupServiceAuth,
-    withMediaServiceAuth
+    withMediaServiceAuth,
+    withMediaOrMessagingServiceAuth
 } = await import(`${SERVICE_DIR}/src/grpc/grpc.auth.js`);
 const {
     stopUserLocationSharing,
@@ -48,6 +49,7 @@ const GROUP_KEY = "a".repeat(64);
 const MEDIA_KEY = "b".repeat(64);
 const LOCATION_KEY = "c".repeat(64);
 const AUTH_TO_GROUP_KEY = "d".repeat(64);
+const MESSAGING_KEY = "e".repeat(64);
 
 const invokeHandler = (handler, request) =>
     new Promise((resolve) => {
@@ -243,6 +245,18 @@ test("Auth gRPC config rejects missing, non-hex64, or reused directional service
         /must be distinct/
     );
     assert.throws(
+        () => validateGrpcServerConfig({ ...baseEnv, MESSAGING_TO_AUTH_GRPC_KEY: "bad" }),
+        /MESSAGING_TO_AUTH_GRPC_KEY/
+    );
+    assert.throws(
+        () => validateGrpcServerConfig({ ...baseEnv, MESSAGING_TO_AUTH_GRPC_KEY: MEDIA_KEY }),
+        /must be distinct/
+    );
+    assert.throws(
+        () => validateGrpcServerConfig({ ...baseEnv, NODE_ENV: "production" }),
+        /MESSAGING_TO_AUTH_GRPC_KEY/
+    );
+    assert.throws(
         () => validateGrpcServerConfig({ ...baseEnv, GRPC_TLS_CERT_PATH: "/nonexistent/auth.crt" }),
         /TLS certificate not found/
     );
@@ -313,8 +327,10 @@ test("Location client rejects invalid or reused AUTH_SERVICE_SECRET against all 
 test("Group and Media RPC authorization is strictly isolated in both directions over TLS", async () => {
     const prevGroup = process.env.GROUP_TO_AUTH_GRPC_KEY;
     const prevMedia = process.env.MEDIA_TO_AUTH_GRPC_KEY;
+    const prevMessaging = process.env.MESSAGING_TO_AUTH_GRPC_KEY;
     process.env.GROUP_TO_AUTH_GRPC_KEY = GROUP_KEY;
     process.env.MEDIA_TO_AUTH_GRPC_KEY = MEDIA_KEY;
+    process.env.MESSAGING_TO_AUTH_GRPC_KEY = MESSAGING_KEY;
 
     const handlers = createAuthHandlers({
         getUserProfile: async (id) => ({
@@ -335,8 +351,8 @@ test("Group and Media RPC authorization is strictly isolated in both directions 
     const server = createAuthGrpcServer({
         GetUserProfile: withGroupServiceAuth(handlers.getUserProfileHandler),
         GetUsersByIds: withGroupServiceAuth(handlers.getUsersByIdsHandler),
-        GetUserDetails: withMediaServiceAuth(handlers.getUserDetailsHandler),
-        CheckUserStatus: withMediaServiceAuth(handlers.checkUserStatusHandler)
+        GetUserDetails: withMediaOrMessagingServiceAuth(handlers.getUserDetailsHandler),
+        CheckUserStatus: withMediaOrMessagingServiceAuth(handlers.checkUserStatusHandler)
     });
 
     const PROTO_PATH = path.join(SERVICE_DIR, "src/proto/auth.proto");
@@ -360,7 +376,8 @@ test("Group and Media RPC authorization is strictly isolated in both directions 
                 GRPC_TLS_CERT_PATH: path.join(SERVICE_DIR, "certs/auth.crt"),
                 GRPC_TLS_KEY_PATH: path.join(SERVICE_DIR, "certs/auth-service.key"),
                 GROUP_TO_AUTH_GRPC_KEY: GROUP_KEY,
-                MEDIA_TO_AUTH_GRPC_KEY: MEDIA_KEY
+                MEDIA_TO_AUTH_GRPC_KEY: MEDIA_KEY,
+                MESSAGING_TO_AUTH_GRPC_KEY: MESSAGING_KEY
             }
         });
 
@@ -425,10 +442,32 @@ test("Group and Media RPC authorization is strictly isolated in both directions 
                 (e) => e.code === grpc.status.UNAUTHENTICATED
             );
         }
+
+        // Messaging allowed on GetUserDetails and CheckUserStatus ONLY, rejected on Group RPCs
+        const msgDetails = await rpc("GetUserDetails", { user_id: VALID_UUID_1 }, "messaging-service", MESSAGING_KEY);
+        assert.equal(msgDetails.user_id, VALID_UUID_1);
+
+        const msgStatus = await rpc("CheckUserStatus", { user_id: VALID_UUID_1 }, "messaging-service", MESSAGING_KEY);
+        assert.equal(msgStatus.exists, true);
+        assert.equal(msgStatus.active, true);
+
+        await assert.rejects(
+            () => rpc("GetUserProfile", { user_id: VALID_UUID_1 }, "messaging-service", MESSAGING_KEY),
+            (e) => e.code === grpc.status.UNAUTHENTICATED
+        );
+        await assert.rejects(
+            () => rpc("GetUsersByIds", { user_ids: [VALID_UUID_1] }, "messaging-service", MESSAGING_KEY),
+            (e) => e.code === grpc.status.UNAUTHENTICATED
+        );
+        await assert.rejects(
+            () => rpc("CheckUserStatus", { user_id: VALID_UUID_1 }, "messaging-service", MEDIA_KEY),
+            (e) => e.code === grpc.status.UNAUTHENTICATED
+        );
     } finally {
         if (client) client.close();
         await stopGrpcServer(server);
         process.env.GROUP_TO_AUTH_GRPC_KEY = prevGroup;
         process.env.MEDIA_TO_AUTH_GRPC_KEY = prevMedia;
+        process.env.MESSAGING_TO_AUTH_GRPC_KEY = prevMessaging;
     }
 });

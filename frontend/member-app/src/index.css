@@ -1,111 +1,100 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --text: #6b6375;
-  --text-h: #08060d;
-  --bg: #fff;
-  --border: #e5e4e7;
-  --code-bg: #f4f3ec;
-  --accent: #aa3bff;
-  --accent-bg: rgba(170, 59, 255, 0.1);
-  --accent-border: rgba(170, 59, 255, 0.5);
-  --social-bg: rgba(244, 243, 236, 0.5);
-  --shadow:
-    rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
-
-  --sans: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --mono: ui-monospace, Consolas, monospace;
-
-  font: 18px/145% var(--sans);
-  letter-spacing: 0.18px;
-  color-scheme: light dark;
-  color: var(--text);
-  background: var(--bg);
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-
-  @media (max-width: 1024px) {
-    font-size: 16px;
-  }
+  --cu-backdrop: #e4ebe7;
+  --cu-shell: #ffffff;
+  --cu-rail: #f0f4f2;
+  --cu-surface: #ffffff;
+  --cu-surface-elevated: #f6f9f7;
+  --cu-surface-hover: #edf3ef;
+  --cu-surface-active: #e2f1ea;
+  --cu-border: #dce5df;
+  --cu-text: #14221b;
+  --cu-text-muted: #5b6e64;
+  --cu-text-subtle: #7f9187;
+  --cu-accent: #009e68;
+  --cu-accent-strong: #008255;
+  --cu-accent-soft: #dff7ec;
+  --cu-canvas: #efeae2;
+  --cu-bubble-in: #ffffff;
+  --cu-bubble-out: #d6f5e4;
+  --cu-bubble-in-border: #e3e8e5;
+  --cu-bubble-out-border: #bce8d1;
+  --cu-danger: #d93848;
+  --cu-warning: #d97706;
+  --cu-shadow: 0 12px 36px -12px rgba(10, 34, 24, 0.16);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #2e303a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
-    --social-bg: rgba(47, 48, 58, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
-  }
-
-  #social .button-icon {
-    filter: invert(1) brightness(2);
-  }
+.dark {
+  --cu-backdrop: #09110e;
+  --cu-shell: #101b17;
+  --cu-rail: #16241f;
+  --cu-surface: #121f1a;
+  --cu-surface-elevated: #192923;
+  --cu-surface-hover: #1e312a;
+  --cu-surface-active: #1a3b2f;
+  --cu-border: #253831;
+  --cu-text: #ebf4ef;
+  --cu-text-muted: #9eb3a8;
+  --cu-text-subtle: #6e8378;
+  --cu-accent: #18c785;
+  --cu-accent-strong: #10ab70;
+  --cu-accent-soft: rgba(24, 199, 133, 0.14);
+  --cu-canvas: #0b1411;
+  --cu-bubble-in: #1b2b25;
+  --cu-bubble-out: #114734;
+  --cu-bubble-in-border: #253932;
+  --cu-bubble-out-border: #175c44;
+  --cu-danger: #f87171;
+  --cu-warning: #fbbf24;
+  --cu-shadow: 0 16px 48px -12px rgba(0, 0, 0, 0.55);
 }
 
-body {
-  margin: 0;
-}
-
-#root {
-  width: 1126px;
-  max-width: 100%;
-  margin: 0 auto;
-  text-align: center;
-  border-inline: 1px solid var(--border);
-  min-height: 100svh;
-  display: flex;
-  flex-direction: column;
+* {
   box-sizing: border-box;
 }
 
-h1,
-h2 {
-  font-family: var(--heading);
-  font-weight: 500;
-  color: var(--text-h);
-}
-
-h1 {
-  font-size: 56px;
-  letter-spacing: -1.68px;
-  margin: 32px 0;
-  @media (max-width: 1024px) {
-    font-size: 36px;
-    margin: 20px 0;
-  }
-}
-h2 {
-  font-size: 24px;
-  line-height: 118%;
-  letter-spacing: -0.24px;
-  margin: 0 0 8px;
-  @media (max-width: 1024px) {
-    font-size: 20px;
-  }
-}
-p {
+html,
+body,
+#root {
+  height: 100%;
   margin: 0;
+  padding: 0;
+  font-family: "Inter", "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  background-color: var(--cu-backdrop);
+  color: var(--cu-text);
+  -webkit-font-smoothing: antialiased;
 }
 
-code,
-.counter {
-  font-family: var(--mono);
-  display: inline-flex;
-  border-radius: 4px;
-  color: var(--text-h);
+/* Subtle bespoke geometric CircleUp chat canvas pattern */
+.cu-chat-wallpaper {
+  background-color: var(--cu-canvas);
+  background-image:
+    radial-gradient(circle at 20px 20px, rgba(0, 158, 104, 0.06) 1.5px, transparent 1.5px),
+    radial-gradient(circle at 48px 48px, rgba(0, 158, 104, 0.04) 2px, transparent 2px);
+  background-size: 64px 64px;
 }
 
-code {
-  font-size: 15px;
-  line-height: 135%;
-  padding: 4px 8px;
-  background: var(--code-bg);
+.dark .cu-chat-wallpaper {
+  background-image:
+    radial-gradient(circle at 20px 20px, rgba(24, 199, 133, 0.06) 1.5px, transparent 1.5px),
+    radial-gradient(circle at 48px 48px, rgba(24, 199, 133, 0.04) 2px, transparent 2px);
+}
+
+/* Clean custom scrollbars */
+.cu-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+.cu-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+.cu-scroll::-webkit-scrollbar-thumb {
+  background: rgba(120, 145, 133, 0.35);
+  border-radius: 999px;
+}
+.cu-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(120, 145, 133, 0.55);
 }

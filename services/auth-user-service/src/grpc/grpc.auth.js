@@ -1,11 +1,10 @@
-
-import { timingSafeEqual } from "node:crypto";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import grpc from "@grpc/grpc-js";
 
 const getMetadataValue = (call, key) => {
-    const values = call.metadata.get(key);
+    const values = call?.metadata?.get?.(key);
 
-    if (values.length !== 1 || typeof values[0] !== "string") {
+    if (!Array.isArray(values) || values.length !== 1 || typeof values[0] !== "string") {
         return null;
     }
 
@@ -40,26 +39,59 @@ const authenticateService = (call, serviceName, envKey) => {
     return verifyServiceKey(receivedKey, expectedKey);
 };
 
-const createServiceAuthMiddleware = (serviceName, envKey) => {
+const logGrpcEvent = (callerService, rpcMethod, requestId, statusCode, startedAt) => {
+    console.log(JSON.stringify({
+        timestamp: new Date().toISOString(),
+        level: statusCode === grpc.status.OK ? "info" : "warn",
+        service: "auth-user-service",
+        transport: "grpc",
+        requestId,
+        callerService: callerService || "unknown",
+        rpcMethod: rpcMethod || "unknown",
+        grpcStatus: statusCode,
+        responseTimeMs: Date.now() - startedAt
+    }));
+};
+
+const createMultiServiceAuthMiddleware = (allowedServiceEnvEntries) => {
+    const allowedMap = new Map(allowedServiceEnvEntries);
+
     return (handler) => {
         return (call, callback) => {
-            const authenticated = authenticateService(
-                call,
-                serviceName,
-                envKey
-            );
+            const startedAt = Date.now();
+            const requestId = getMetadataValue(call, "x-request-id") || randomUUID();
+            const callerService = getMetadataValue(call, "x-service-name");
+            const rpcMethod = call?.getPath?.() || handler?.name || "unknown";
+
+            if (call && typeof call === "object") {
+                call.requestId = requestId;
+            }
+
+            const wrappedCallback = (error, response) => {
+                const statusCode = error?.code ?? grpc.status.OK;
+                logGrpcEvent(callerService, rpcMethod, requestId, statusCode, startedAt);
+                callback(error, response);
+            };
+
+            const envKey = callerService ? allowedMap.get(callerService) : null;
+            const authenticated = envKey
+                ? authenticateService(call, callerService, envKey)
+                : false;
 
             if (!authenticated) {
-                return callback({
+                return wrappedCallback({
                     code: grpc.status.UNAUTHENTICATED,
                     message: "Invalid service credentials"
                 });
             }
 
-            handler(call, callback);
+            handler(call, wrappedCallback);
         };
     };
 };
+
+const createServiceAuthMiddleware = (serviceName, envKey) =>
+    createMultiServiceAuthMiddleware([[serviceName, envKey]]);
 
 const withGroupServiceAuth = createServiceAuthMiddleware(
     "group-service",
@@ -71,7 +103,13 @@ const withMediaServiceAuth = createServiceAuthMiddleware(
     "MEDIA_TO_AUTH_GRPC_KEY"
 );
 
+const withMediaOrMessagingServiceAuth = createMultiServiceAuthMiddleware([
+    ["media-service", "MEDIA_TO_AUTH_GRPC_KEY"],
+    ["messaging-service", "MESSAGING_TO_AUTH_GRPC_KEY"]
+]);
+
 export {
     withGroupServiceAuth,
-    withMediaServiceAuth
+    withMediaServiceAuth,
+    withMediaOrMessagingServiceAuth
 };

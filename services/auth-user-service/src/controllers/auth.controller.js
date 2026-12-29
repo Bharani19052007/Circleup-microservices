@@ -15,9 +15,91 @@ import {
 } from "../services/auth.service.js";
 import { AppError } from "../utils/errors.js";
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const MAX_EMAIL_LENGTH = 254;
+const MAX_PASSWORD_LENGTH = 128;
+
+const isPlainObject = (value) =>
+    Boolean(value) && typeof value === "object" && !Array.isArray(value);
+
+const normalizeEmailInput = (rawEmail) => {
+    if (typeof rawEmail !== "string") {
+        return null;
+    }
+    const normalized = rawEmail.trim().toLowerCase();
+    if (!normalized || normalized.length > MAX_EMAIL_LENGTH || !EMAIL_REGEX.test(normalized)) {
+        return null;
+    }
+    return normalized;
+};
+
+const isValidPasswordString = (value, minLength = 1) =>
+    typeof value === "string" && value.length >= minLength && value.length <= MAX_PASSWORD_LENGTH;
+
+const mapGoTrueError = (res, error, fallbackMessage) => {
+    if (error instanceof AppError) {
+        return res.status(error.statusCode).json({
+            success: false,
+            code: error.code,
+            message: error.message
+        });
+    }
+
+    const code = error?.code;
+    if (code === "invalid_credentials" || code === "validation_failed") {
+        return res.status(401).json({
+            success: false,
+            message: "Invalid credentials"
+        });
+    }
+    if (code === "email_not_confirmed") {
+        return res.status(403).json({
+            success: false,
+            message: "Email address is not confirmed"
+        });
+    }
+    if (code === "email_exists" || code === "user_already_exists") {
+        return res.status(409).json({
+            success: false,
+            message: "An account with this email already exists"
+        });
+    }
+    if (code === "weak_password" || code === "same_password" || error?.status === 422 || error?.status === 400) {
+        return res.status(error?.status === 422 ? 422 : 400).json({
+            success: false,
+            message: fallbackMessage
+        });
+    }
+    if (error?.status === 401) {
+        return res.status(401).json({
+            success: false,
+            message: "Invalid or expired authentication token"
+        });
+    }
+
+    console.error("Auth controller error:", code || error?.name || "INTERNAL");
+    return res.status(500).json({
+        success: false,
+        message: "Internal server error"
+    });
+};
+
 const register = async (req, res) => {
     try {
-        const { email, password } = req.body;
+        if (!isPlainObject(req.body)) {
+            return res.status(400).json({
+                success: false,
+                message: "Request body is required"
+            });
+        }
+        const email = normalizeEmailInput(req.body.email);
+        const { password } = req.body;
+        if (!email || !isValidPasswordString(password, 8)) {
+            return res.status(400).json({
+                success: false,
+                message: "Valid email and password (8-128 characters) are required"
+            });
+        }
         const data = await registerUser(email, password);
         return res.status(201).json({
             success: true,
@@ -25,15 +107,25 @@ const register = async (req, res) => {
             data
         });
     } catch (error) {
-        return res.status(500).json({
-            success: false,
-            message: "Internal server error"
-        });
+        return mapGoTrueError(res, error, "Registration failed due to invalid input");
     }
 };
 const login = async (req, res) => {
     try {
-        const { email, password } = req.body;
+        if (!isPlainObject(req.body)) {
+            return res.status(400).json({
+                success: false,
+                message: "Request body is required"
+            });
+        }
+        const email = normalizeEmailInput(req.body.email);
+        const { password } = req.body;
+        if (!email || !isValidPasswordString(password, 1)) {
+            return res.status(400).json({
+                success: false,
+                message: "Valid email and password are required"
+            });
+        }
         const data = await loginUser(email, password);
         return res.status(200).json({
             success: true,
@@ -41,16 +133,7 @@ const login = async (req, res) => {
             data
         });
     } catch (error) {
-        if (error instanceof AppError) {
-            return res.status(error.statusCode).json({
-                success: false,
-                message: error.message
-            });
-        }
-        return res.status(500).json({
-            success: false,
-            message: "Internal server error"
-        });
+        return mapGoTrueError(res, error, "Invalid email or password");
     }
 };
 const getUserProfileController = async (req, res) => {
@@ -63,12 +146,8 @@ const getUserProfileController = async (req, res) => {
             data
         });
     } catch (error) {
-    console.error("Get Profile Error:", error);
-    return res.status(500).json({
-        success: false,
-        message: "Internal server error"
-    });
-}
+        return handleAccountActionError(res, "Get Profile Error", error, "Internal server error");
+    }
 };
 const handleAccountActionError = (res, label, error, fallbackMessage) => {
     console.error(`${label}:`, error?.code || error?.message);
@@ -90,6 +169,12 @@ const handleAccountActionError = (res, label, error, fallbackMessage) => {
 
 const updateProfileController = async (req, res) => {
     try {
+        if (!isPlainObject(req.body)) {
+            return res.status(400).json({
+                success: false,
+                message: "Request body is required"
+            });
+        }
         const userId = req.user.id;
         const profileData = req.body;
         const data = await updateProfile(userId, profileData);
@@ -98,10 +183,9 @@ const updateProfileController = async (req, res) => {
             message: "User profile updated successfully",
             data
         });
-    } catch(error) {
-    return handleAccountActionError(res, "Update Profile Error", error, "Internal server error");
-}
-    
+    } catch (error) {
+        return handleAccountActionError(res, "Update Profile Error", error, "Internal server error");
+    }
 };
 const logout = async (req, res) => {
     try {
@@ -112,51 +196,45 @@ const logout = async (req, res) => {
             message: "User logged out successfully"
         });
     } catch (error) {
-        return res.status(500).json({
-            success: false,
-            message: "Internal server error"
-        });
+        return mapGoTrueError(res, error, "Logout failed");
     }
 };
 const refreshTokenController = async (req, res) => {
     try {
+        if (!isPlainObject(req.body)) {
+            return res.status(400).json({
+                success: false,
+                message: "Request body is required"
+            });
+        }
         const refreshToken = req.body.refresh_token;
-        if (!refreshToken) {
+        if (typeof refreshToken !== "string" || !refreshToken.trim()) {
             return res.status(400).json({
                 success: false,
                 message: "Refresh token is required"
             });
         }
-        const data = await refreshUserSession(refreshToken);
+        const data = await refreshUserSession(refreshToken.trim());
         return res.status(200).json({
             success: true,
             message: "Token refreshed successfully",
             data
         });
     } catch (error) {
-        if (error instanceof AppError) {
-            return res.status(error.statusCode).json({
-                success: false,
-                message: error.message
-            });
-        }
-        if (error.code === "validation_failed") {
-            return res.status(401).json({
-                success: false,
-                message: "Invalid refresh token"
-            });
-        }
-        return res.status(500).json({
-            success: false,
-            message: "Internal server error"
-        });
+        return mapGoTrueError(res, error, "Invalid refresh token");
     }
 };
 const changePasswordController = async (req, res) => {
     try {
+        if (!isPlainObject(req.body)) {
+            return res.status(400).json({
+                success: false,
+                message: "Request body is required"
+            });
+        }
         const { current_password, new_password } = req.body;
         const userEmail = req.user.email;
-        if (!current_password || !new_password) {
+        if (typeof current_password !== "string" || !current_password || !isValidPasswordString(new_password, 1)) {
             return res.status(400).json({
                 success: false,
                 message: "Current password and new password are required"
@@ -180,25 +258,28 @@ const changePasswordController = async (req, res) => {
             message: "Password changed successfully"
         });
     } catch (error) {
-        if (error.code === "invalid_credentials") {
+        if (error?.code === "invalid_credentials") {
             return res.status(401).json({
                 success: false,
                 message: "Current password is incorrect"
             });
         }
-        return res.status(500).json({
-            success: false,
-            message: "Internal server error"
-        });
+        return mapGoTrueError(res, error, "Password does not meet security requirements");
     }
 };
 const forgotPasswordController = async (req, res) => {
     try {
-        const { email } = req.body;
+        if (!isPlainObject(req.body)) {
+            return res.status(400).json({
+                success: false,
+                message: "Request body is required"
+            });
+        }
+        const email = normalizeEmailInput(req.body.email);
         if (!email) {
             return res.status(400).json({
                 success: false,
-                message: "Email is required"
+                message: "Valid email is required"
             });
         }
         await sendPasswordResetEmail(email);
@@ -207,34 +288,41 @@ const forgotPasswordController = async (req, res) => {
             message: "If the account exists, a password reset email will be sent."
         });
     } catch (error) {
-        return res.status(500).json({
-            success: false,
-            message: "Internal server error"
-        });
+        return mapGoTrueError(res, error, "Unable to process password reset request");
     }
 };
 const resetPasswordController = async (req, res) => {
     try {
+        if (!isPlainObject(req.body)) {
+            return res.status(400).json({
+                success: false,
+                message: "Request body is required"
+            });
+        }
         const {
             access_token,
             refresh_token,
             new_password
         } = req.body;
-        if (!access_token || !refresh_token || !new_password) {
+        if (
+            typeof access_token !== "string" || !access_token.trim() ||
+            typeof refresh_token !== "string" || !refresh_token.trim() ||
+            !isValidPasswordString(new_password, 1)
+        ) {
             return res.status(400).json({
                 success: false,
                 message: "Access token, refresh token and new password are required"
             });
         }
-        if (typeof new_password !== "string" || new_password.length < 8) {
+        if (new_password.length < 8) {
             return res.status(400).json({
                 success: false,
                 message: "Password must be at least 8 characters"
             });
         }
         await resetUserPassword(
-            access_token,
-            refresh_token,
+            access_token.trim(),
+            refresh_token.trim(),
             new_password
         );
         return res.status(200).json({
@@ -242,22 +330,17 @@ const resetPasswordController = async (req, res) => {
             message: "Password reset successfully"
         });
     } catch (error) {
-        if (error.status === 400 || error.status === 401) {
-            return res.status(error.status).json({
-                success: false,
-                message: "Invalid or expired recovery session, or password does not meet requirements"
-            });
-        }
-        return res.status(500).json({
-            success: false,
-            message: "Internal server error"
-        });
+        return mapGoTrueError(
+            res,
+            error,
+            "Invalid or expired recovery session, or password does not meet requirements"
+        );
     }
 };
 const deleteAccountController = async (req, res) => {
     try {
         const userId = req.targetUserId;
-        const result = await deleteAccount(userId);
+        const result = await deleteAccount(userId, { requestId: req.requestId });
 
         return res.status(200).json({
             success: true,
@@ -272,7 +355,7 @@ const deleteAccountController = async (req, res) => {
 const suspendAccountController = async (req, res) => {
     try {
         const userId = req.targetUserId;
-        const result = await suspendAccount(userId);
+        const result = await suspendAccount(userId, { requestId: req.requestId });
 
         return res.status(200).json({
             success: true,

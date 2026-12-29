@@ -35,6 +35,13 @@ export async function createGroup(name, description, ownerId) {
 
     const groupDescription = description?.trim() || null;
 
+    if (groupDescription && groupDescription.length > 1000) {
+        throw createError(
+            "Group description cannot exceed 1000 characters",
+            400
+        );
+    }
+
     const group = await groupRepository.createGroup(
         groupName,
         groupDescription,
@@ -167,8 +174,15 @@ export async function updateGroup(groupId, userId, body) {
             );
         }
 
-        updates.description =
-            body.description?.trim() || null;
+        const trimmedDescription = body.description?.trim() || null;
+        if (trimmedDescription && trimmedDescription.length > 1000) {
+            throw createError(
+                "Group description cannot exceed 1000 characters",
+                400
+            );
+        }
+
+        updates.description = trimmedDescription;
     }
 
     // Check whether any fields were provided

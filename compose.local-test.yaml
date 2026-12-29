@@ -1,0 +1,28 @@
+services:
+  auth-user-service:
+    env_file:
+      - ./services/auth-user-service/.env
+      - ./services/auth-user-service/.env.local-test
+    networks:
+      - circleup-network
+      - supabase_network_circleup
+
+  group-service:
+    env_file:
+      - ./services/group-service/.env
+      - ./services/group-service/.env.local-test
+    networks:
+      - circleup-network
+      - supabase_network_circleup
+
+  messaging-service:
+    env_file:
+      - ./services/messaging-service/.env
+      - ./services/messaging-service/.env.local-test
+    networks:
+      - circleup-network
+      - supabase_network_circleup
+
+networks:
+  supabase_network_circleup:
+    external: true

@@ -1,4 +1,13 @@
 node_modules
 .env
+.env.*
 .git
-npm-debug.log
+npm-debug.log*
+*.log
+*.key
+*.pem
+*.crt
+*.csr
+certs/
+tests/
+coverage/

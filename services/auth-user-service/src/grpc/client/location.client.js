@@ -210,11 +210,14 @@ const mapGrpcErrorToAppError = (error) => {
     }
 };
 
-const invokeStopLocationSharingOnce = (client, request, serviceSecret, deadlineMs) => {
+const invokeStopLocationSharingOnce = (client, request, serviceSecret, deadlineMs, requestId = null) => {
     return new Promise((resolve, reject) => {
         const metadata = new grpc.Metadata();
         metadata.set("x-service-name", "auth-user-service");
         metadata.set("x-service-key", serviceSecret);
+        if (typeof requestId === "string" && requestId.trim()) {
+            metadata.set("x-request-id", requestId.trim());
+        }
 
         const deadline = new Date(Date.now() + deadlineMs);
 
@@ -297,15 +300,21 @@ const stopUserLocationSharing = async (userId, reason, options = {}) => {
         reason
     };
 
+    const requestId = typeof options.requestId === "string" && options.requestId.trim()
+        ? options.requestId.trim()
+        : null;
+
     let lastError = null;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        const startedAt = Date.now();
         try {
             const response = await invokeStopLocationSharingOnce(
                 client,
                 request,
                 serviceSecret,
-                deadlineMs
+                deadlineMs,
+                requestId
             );
 
             if (!response || response.success !== true) {
@@ -317,9 +326,33 @@ const stopUserLocationSharing = async (userId, reason, options = {}) => {
                 );
             }
 
+            console.log(JSON.stringify({
+                timestamp: new Date().toISOString(),
+                level: "info",
+                service: "auth-user-service",
+                targetService: "location-service",
+                requestId: requestId || "internal",
+                rpcMethod: "StopUserLocationSharing",
+                grpcStatus: grpc.status.OK,
+                attempt,
+                responseTimeMs: Date.now() - startedAt
+            }));
+
             return response;
         } catch (error) {
             lastError = error;
+
+            console.warn(JSON.stringify({
+                timestamp: new Date().toISOString(),
+                level: "warn",
+                service: "auth-user-service",
+                targetService: "location-service",
+                requestId: requestId || "internal",
+                rpcMethod: "StopUserLocationSharing",
+                grpcStatus: error?.code ?? error?.codeName ?? "ERROR",
+                attempt,
+                responseTimeMs: Date.now() - startedAt
+            }));
 
             const shouldRetry =
                 attempt < maxAttempts && RETRYABLE_GRPC_CODES.has(error?.code);

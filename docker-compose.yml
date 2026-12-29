@@ -1,4 +1,3 @@
-
 name: circleup-team
 
 services:
@@ -6,6 +5,10 @@ services:
     build:
       context: ./services/auth-user-service
       dockerfile: Dockerfile
+    image: circleup-auth-service:1.0.0
+    user: "1000:1000"
+    restart: unless-stopped
+    init: true
     ports:
       - "5001:5001"
     env_file:
@@ -13,14 +16,22 @@ services:
     environment:
       NODE_ENV: production
       PORT: "5001"
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173,http://127.0.0.1:5173}
+      PASSWORD_RESET_REDIRECT_URL: ${PASSWORD_RESET_REDIRECT_URL:-http://localhost:5173/reset-password}
       AUTH_GRPC_ENABLED: "true"
       GRPC_HOST: "0.0.0.0"
       GRPC_PORT: "50051"
       GRPC_TLS_CERT_PATH: /app/certs/auth.crt
       GRPC_TLS_KEY_PATH: /app/certs/auth-service.key
-    restart: unless-stopped
-    networks:
-      - circleup-network
+      LOCATION_SERVICE_HOST: location-service
+      LOCATION_SERVICE_PORT: "50053"
+      LOCATION_SERVICE_CA_PATH: /app/certs/circleup-ca.pem
+      LOCATION_SERVICE_TLS_SERVER_NAME: ""
+      GROUP_SERVICE_HOST: group-service
+      GROUP_SERVICE_PORT: "50052"
+      GROUP_SERVICE_CA_PATH: /app/certs/circleup-ca.pem
+      GROUP_SERVICE_TLS_SERVER_NAME: ""
     volumes:
       - type: bind
         source: ./services/auth-user-service/certs
@@ -28,6 +39,25 @@ services:
         read_only: true
         bind:
           create_host_path: false
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 25s
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:5001/api/auth/test').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - circleup-network
 
   group-service:
     build:
@@ -36,18 +66,31 @@ services:
     image: circleup-group-service:1.0.0
     restart: unless-stopped
     init: true
+    ports:
+      - "3002:3002"
     env_file:
       - ./services/group-service/.env
     environment:
       NODE_ENV: production
       PORT: "3002"
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173,http://127.0.0.1:5173}
       GRPC_HOST: "0.0.0.0"
       GRPC_PORT: "50052"
       GRPC_TLS_CERT_PATH: /app/certs/group.crt
       GRPC_TLS_KEY_PATH: /app/certs/group.key
-    ports:
-      - "3002:3002"
-      - "127.0.0.1:50052:50052"
+      AUTH_GRPC_HOST: auth-user-service
+      AUTH_GRPC_PORT: "50051"
+      AUTH_GRPC_CA_PATH: /app/certs/circleup-ca.pem
+      AUTH_GRPC_TLS_SERVER_NAME: ""
+      LOCATION_GRPC_HOST: location-service
+      LOCATION_GRPC_PORT: "50053"
+      LOCATION_GRPC_CA_PATH: /app/certs/circleup-ca.pem
+      LOCATION_GRPC_TLS_SERVER_NAME: ""
+      MEDIA_GRPC_HOST: media-service
+      MEDIA_GRPC_PORT: "50054"
+      MEDIA_GRPC_CA_PATH: /app/certs/circleup-ca.pem
+      MEDIA_GRPC_TLS_SERVER_NAME: ""
     volumes:
       - type: bind
         source: ${CIRCLEUP_CERT_DIR:?Set CIRCLEUP_CERT_DIR to the Group TLS directory}
@@ -79,11 +122,38 @@ services:
     build:
       context: ./services/media-service
       dockerfile: Dockerfile
+    image: circleup-media-service:1.0.0
+    user: "1000:1000"
+    restart: unless-stopped
+    init: true
     ports:
       - "5004:5004"
-      - "127.0.0.1:50054:50054"
     env_file:
       - ./services/media-service/.env
+    environment:
+      NODE_ENV: production
+      PORT: "5004"
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173,http://127.0.0.1:5173}
+      MEDIA_GRPC_ENABLED: "true"
+      GRPC_HOST: "0.0.0.0"
+      GRPC_PORT: "50054"
+      GRPC_TLS_ENABLED: "true"
+      GRPC_TLS_CERT_PATH: /app/certs/media.crt
+      GRPC_TLS_KEY_PATH: /app/certs/media.key
+      GROUP_GRPC_HOST: group-service
+      GROUP_GRPC_PORT: "50052"
+      GROUP_GRPC_TLS_ENABLED: "true"
+      GROUP_GRPC_CA_PATH: /app/certs/circleup-ca.pem
+      GROUP_GRPC_TLS_SERVER_NAME: ""
+      GROUP_GRPC_TIMEOUT_MS: "15000"
+      GRPC_DEADLINE_MS: "15000"
+      AUTH_GRPC_HOST: auth-user-service
+      AUTH_GRPC_PORT: "50051"
+      AUTH_GRPC_TLS_ENABLED: "true"
+      AUTH_GRPC_CA_PATH: /app/certs/circleup-ca.pem
+      AUTH_GRPC_TLS_SERVER_NAME: ""
+      AUTH_GRPC_TIMEOUT_MS: "15000"
     volumes:
       - type: bind
         source: ./services/media-service/certs
@@ -91,7 +161,25 @@ services:
         read_only: true
         bind:
           create_host_path: false
-    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 25s
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:5004/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
     networks:
       - circleup-network
 
@@ -99,16 +187,28 @@ services:
     build:
       context: ./services/location-service
       dockerfile: Dockerfile
-    image: location-service:latest
+    image: circleup-location-service:1.0.0
+    restart: unless-stopped
+    init: true
     ports:
       - "5000:5000"
     env_file:
       - ./services/location-service/.env
     environment:
+      NODE_ENV: production
+      PORT: "5000"
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173,http://127.0.0.1:5173}
       LOCATION_GRPC_ENABLED: "true"
+      LOCATION_GRPC_HOST: "0.0.0.0"
       LOCATION_GRPC_PORT: "50053"
       LOCATION_GRPC_CERT_PATH: /app/certs/location.crt
       LOCATION_GRPC_KEY_PATH: /app/certs/location.key
+      GROUP_GRPC_HOST: group-service
+      GROUP_GRPC_PORT: "50052"
+      GROUP_GRPC_TLS_ENABLED: "true"
+      GROUP_GRPC_CA_PATH: /app/certs/circleup-ca.pem
+      GROUP_GRPC_TLS_SERVER_NAME: ""
     volumes:
       - type: bind
         source: ${LOCATION_CERT_DIR:?Set LOCATION_CERT_DIR}
@@ -116,7 +216,82 @@ services:
         read_only: true
         bind:
           create_host_path: false
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 25s
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:5000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - circleup-network
+
+  messaging-service:
+    build:
+      context: ./services/messaging-service
+      dockerfile: Dockerfile
+    image: circleup-messaging-service:1.0.0
+    user: "1000:1000"
     restart: unless-stopped
+    init: true
+    ports:
+      - "5005:5005"
+    env_file:
+      - ./services/messaging-service/.env
+    environment:
+      NODE_ENV: production
+      PORT: "5005"
+      HOST: "0.0.0.0"
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:5173}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:5173,http://127.0.0.1:5173}
+      AUTH_GRPC_HOST: auth-user-service
+      AUTH_GRPC_PORT: "50051"
+      AUTH_GRPC_TLS_ENABLED: "true"
+      AUTH_GRPC_CA_PATH: /app/certs/circleup-ca.pem
+      AUTH_GRPC_TLS_SERVER_NAME: ""
+      GROUP_GRPC_HOST: group-service
+      GROUP_GRPC_PORT: "50052"
+      GROUP_GRPC_TLS_ENABLED: "true"
+      GROUP_GRPC_CA_PATH: /app/certs/circleup-ca.pem
+      GROUP_GRPC_TLS_SERVER_NAME: ""
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - type: bind
+        source: ./services/messaging-service/certs
+        target: /app/certs
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 25s
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:5005/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
     networks:
       - circleup-network
 

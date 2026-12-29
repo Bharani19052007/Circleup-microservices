@@ -1,7 +1,7 @@
-import { isValidUuid } from "../utils/errors.js";
+import { isValidUuid, normalizeUuid } from "../utils/errors.js";
 
 const authorizeAccountAction = (req, res, next) => {
-    if (!req.user || !req.user.id) {
+    if (!req.user || !req.user.id || !isValidUuid(req.user.id)) {
         return res.status(401).json({
             success: false,
             message: "Unauthorized"
@@ -24,9 +24,9 @@ const authorizeAccountAction = (req, res, next) => {
         });
     }
 
-    const normalizedTargetId = targetUserId.trim();
+    const normalizedTargetId = normalizeUuid(targetUserId);
     const isAdmin = req.user.role === "admin";
-    const isAccountOwner = req.user.id === normalizedTargetId;
+    const isAccountOwner = normalizeUuid(req.user.id) === normalizedTargetId;
 
     if (!isAdmin && !isAccountOwner) {
         return res.status(403).json({

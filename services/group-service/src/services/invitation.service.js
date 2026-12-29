@@ -47,25 +47,11 @@ if (!userId) {
         );
     }
 
-    // 4. Check group ownership
-    const group =
-        await invitationRepository.findOwnedGroup(
-            groupId,
-            userId
-        );
-
-    if (!group) {
-        throw createError(
-            "Group not found or access denied", 404
-        );
-    }
-
-    // 5. Initialize invitation variables
+    // 4. Initialize and validate invitation input before database queries
     let normalizedRecipient = null;
     let token = null;
     let tokenHash = null;
 
-    // 6. Validate email
     if (inviteType === "EMAIL") {
 
         if (typeof recipient !== "string") {
@@ -80,14 +66,13 @@ if (!userId) {
         const emailRegex =
             /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-        if (!emailRegex.test(normalizedRecipient)) {
+        if (normalizedRecipient.length > 254 || !emailRegex.test(normalizedRecipient)) {
             throw createError(
                 "Invalid email address", 400
             );
         }
     }
 
-    // 7. Validate phone number
     if (inviteType === "PHONE") {
 
         if (typeof recipient !== "string") {
@@ -105,6 +90,19 @@ if (!userId) {
                 "Phone must include country code", 400
             );
         }
+    }
+
+    // 5. Check group ownership
+    const group =
+        await invitationRepository.findOwnedGroup(
+            groupId,
+            userId
+        );
+
+    if (!group) {
+        throw createError(
+            "Group not found or access denied", 404
+        );
     }
 
     // 8. Generate secure link token

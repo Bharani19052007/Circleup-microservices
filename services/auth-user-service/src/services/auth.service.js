@@ -78,17 +78,114 @@ const ALLOWED_PROFILE_UPDATE_FIELDS = [
     "avatar_url"
 ];
 
+const PROFILE_FIELD_MAX_LENGTHS = {
+    full_name: 120,
+    username: 64,
+    bio: 500,
+    avatar_url: 2048
+};
+
+const isSafeHttpUrl = (value) => {
+    try {
+        const parsed = new URL(value);
+        return parsed.protocol === "https:" || parsed.protocol === "http:";
+    } catch {
+        return false;
+    }
+};
+
+const extractJwtAmrMethods = (jwtToken) => {
+    if (typeof jwtToken !== "string") {
+        return [];
+    }
+
+    const parts = jwtToken.split(".");
+    if (parts.length !== 3) {
+        return [];
+    }
+
+    try {
+        const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8"));
+        if (!Array.isArray(payload?.amr)) {
+            return [];
+        }
+
+        return payload.amr
+            .map((entry) => (typeof entry === "string" ? entry : entry?.method))
+            .filter((method) => typeof method === "string")
+            .map((method) => method.toLowerCase());
+    } catch {
+        return [];
+    }
+};
+
+const getPasswordResetRedirectUrl = (env = process.env) => {
+    const explicit = env.PASSWORD_RESET_REDIRECT_URL?.trim();
+    const frontendOrigin = env.FRONTEND_ORIGIN?.trim().replace(/\/+$/, "");
+    const candidate = explicit || (frontendOrigin ? `${frontendOrigin}/reset-password` : "");
+    const isProd = (env.NODE_ENV || "").trim().toLowerCase() === "production";
+
+    if (!candidate) {
+        if (isProd) {
+            throw new AppError(500, "CONFIG_ERROR", "Password reset redirect URL is not configured");
+        }
+        return "http://localhost:5173/reset-password";
+    }
+
+    let parsed;
+    try {
+        parsed = new URL(candidate);
+    } catch {
+        throw new AppError(500, "CONFIG_ERROR", "Invalid password reset redirect URL configuration");
+    }
+
+    const isLoopback = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+    if (isProd && parsed.protocol !== "https:" && !isLoopback) {
+        throw new AppError(500, "CONFIG_ERROR", "Password reset redirect URL must use HTTPS in production");
+    }
+
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+        throw new AppError(500, "CONFIG_ERROR", "Invalid password reset redirect URL protocol");
+    }
+
+    return parsed.toString();
+};
+
 const updateProfile = async (userId, profileData) => {
     const sanitizedData = {};
     for (const field of ALLOWED_PROFILE_UPDATE_FIELDS) {
         if (profileData && Object.prototype.hasOwnProperty.call(profileData, field)) {
-            sanitizedData[field] = profileData[field];
+            const rawValue = profileData[field];
+            if (rawValue === null) {
+                sanitizedData[field] = null;
+                continue;
+            }
+            if (typeof rawValue !== "string") {
+                throw new AppError(400, "INVALID_PROFILE_FIELD", `${field} must be a string or null`);
+            }
+            const trimmed = rawValue.trim();
+            if (trimmed.length > PROFILE_FIELD_MAX_LENGTHS[field]) {
+                throw new AppError(
+                    400,
+                    "INVALID_PROFILE_FIELD",
+                    `${field} cannot exceed ${PROFILE_FIELD_MAX_LENGTHS[field]} characters`
+                );
+            }
+            if (field === "avatar_url" && trimmed && !isSafeHttpUrl(trimmed)) {
+                throw new AppError(400, "INVALID_PROFILE_FIELD", "avatar_url must use http or https");
+            }
+            sanitizedData[field] = trimmed;
         }
     }
     if (Object.keys(sanitizedData).length === 0) {
         throw new AppError(400, "NO_VALID_PROFILE_FIELDS", "No valid profile fields provided for update");
     }
-    const { data, error } = await supabase.from("profiles").update(sanitizedData).eq("id", userId).select().single();
+    const { data, error } = await supabase
+        .from("profiles")
+        .update(sanitizedData)
+        .eq("id", userId)
+        .select("id,email,role,full_name,username,bio,avatar_url,created_at")
+        .single();
     if (error) {
         throw error;
     }
@@ -169,9 +266,19 @@ const changePassword = async (email, currentPassword, newPassword) => {
     if (updateError) {
         throw updateError;
     }
+    if (data?.session?.access_token) {
+        const { error: revokeError } = await supabase.auth.admin.signOut(
+            data.session.access_token,
+            "others"
+        );
+        if (revokeError) {
+            console.warn("Session revocation after password change failed:", revokeError.code || revokeError.message);
+        }
+    }
     return updateData;
 }
 const sendPasswordResetEmail = async (email) => {
+    const redirectTo = getPasswordResetRedirectUrl();
     const supaclient = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_PUBLISHABLE_KEY, {
         auth: {
             persistSession: false,
@@ -179,15 +286,15 @@ const sendPasswordResetEmail = async (email) => {
         }
     });
     const { data, error } = await supaclient.auth.resetPasswordForEmail(email, {
-        redirectTo: "http://localhost:5173/reset-password"
+        redirectTo
     });
     if (error) {
         throw error;
     }
     return data;
 }
-const resetUserPassword = async (access_token, refresh_token, new_password) => {
-    const supaclient = createClient(
+const resetUserPassword = async (access_token, refresh_token, new_password, deps = {}) => {
+    const supaclient = deps.authClient ?? createClient(
         process.env.SUPABASE_URL,
         process.env.SUPABASE_PUBLISHABLE_KEY,
         {
@@ -197,18 +304,49 @@ const resetUserPassword = async (access_token, refresh_token, new_password) => {
             }
         }
     );
-    const { error: sessionError } = await supaclient.auth.setSession({
+    const dbClient = deps.dbClient ?? supabase;
+    const { data: sessionData, error: sessionError } = await supaclient.auth.setSession({
         access_token,
         refresh_token
     });
     if (sessionError) {
         throw sessionError;
     }
+
+    const sessionUserId = sessionData?.user?.id;
+    const verifiedToken = sessionData?.session?.access_token ?? access_token;
+    const amrMethods = extractJwtAmrMethods(verifiedToken);
+
+    if (!amrMethods.includes("recovery") && !amrMethods.includes("otp")) {
+        throw new AppError(403, "RECOVERY_SESSION_REQUIRED", "A valid password recovery session is required");
+    }
+
+    if (sessionUserId) {
+        const { data: profile, error: profileError } = await dbClient
+            .from("profiles")
+            .select("status")
+            .eq("id", sessionUserId)
+            .maybeSingle();
+
+        if (profileError) {
+            throw profileError;
+        }
+        if (profile?.status === "suspended") {
+            throw new AppError(403, "ACCOUNT_SUSPENDED", "Account is suspended");
+        }
+    }
+
     const { data, error } = await supaclient.auth.updateUser({
         password: new_password
     });
     if (error) {
         throw error;
+    }
+    if (verifiedToken) {
+        const { error: revokeError } = await dbClient.auth.admin.signOut(verifiedToken, "others");
+        if (revokeError) {
+            console.warn("Session revocation after password reset failed:", revokeError.code || revokeError.message);
+        }
     }
     return data;
 };
@@ -381,10 +519,9 @@ const deleteAccount = async (userId, deps = {}) => {
 
     await assertNotLastActiveAdmin(dbClient, targetUserId, profile);
 
-    const locationCleanup = await stopLocationSharing(
-        targetUserId,
-        "ACCOUNT_DELETION"
-    );
+    const locationCleanup = deps.requestId
+        ? await stopLocationSharing(targetUserId, "ACCOUNT_DELETION", { requestId: deps.requestId })
+        : await stopLocationSharing(targetUserId, "ACCOUNT_DELETION");
 
     const { error: deleteError } = await dbClient.auth.admin.deleteUser(targetUserId);
     if (deleteError) {
@@ -506,10 +643,9 @@ const suspendAccount = async (userId, deps = {}) => {
 
     await assertNotLastActiveAdmin(dbClient, targetUserId, profile);
 
-    const locationCleanup = await stopLocationSharing(
-        targetUserId,
-        "ACCOUNT_SUSPENSION"
-    );
+    const locationCleanup = deps.requestId
+        ? await stopLocationSharing(targetUserId, "ACCOUNT_SUSPENSION", { requestId: deps.requestId })
+        : await stopLocationSharing(targetUserId, "ACCOUNT_SUSPENSION");
 
     const suspendedAt =
         profile.status === "suspended" && profile.suspended_at
@@ -710,4 +846,6 @@ export {
     reactivateAccount,
     getUserDetails,
     checkUserStatus,
+    extractJwtAmrMethods,
+    getPasswordResetRedirectUrl
 };

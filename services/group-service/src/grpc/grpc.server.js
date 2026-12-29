@@ -1,230 +1,110 @@
 import "dotenv/config";
 import fs from "node:fs";
 
-import {
-    grpc,
-    groupProto
-} from "./grpc.config.js";
+import { grpc, groupProto } from "./grpc.config.js";
+import { authenticateCall, validateGroupAuthConfig } from "./grpc.auth.js";
+import { createGroupHandlers } from "./group.grpc.controller.js";
 
-import {
-    authenticateCall
-} from "./grpc.auth.js";
+export function validateGrpcServerConfig(env = process.env) {
+    const host = env.GRPC_HOST || "0.0.0.0";
+    const port = Number(env.GRPC_PORT ?? 50052);
+    const tlsCertPath = env.GRPC_TLS_CERT_PATH;
+    const tlsKeyPath = env.GRPC_TLS_KEY_PATH;
+    const minPort = ((env.NODE_ENV ?? process.env.NODE_ENV) || "").trim().toLowerCase() === "test" ? 0 : 1;
 
-import {
-    createGroupHandlers
-} from "./group.grpc.controller.js";
+    if (!Number.isInteger(port) || port < minPort || port > 65535) {
+        throw new Error("Invalid GRPC_PORT");
+    }
 
+    validateGroupAuthConfig(env);
 
-// ==========================================
-// 1. GRPC SERVER CONFIGURATION
-// ==========================================
+    if (!tlsCertPath || !tlsKeyPath) {
+        throw new Error("gRPC TLS certificate configuration is missing");
+    }
 
-const GRPC_HOST =
-    process.env.GRPC_HOST || "127.0.0.1";
+    if (!fs.existsSync(tlsCertPath)) {
+        throw new Error(`gRPC TLS certificate file not found: ${tlsCertPath}`);
+    }
 
-const GRPC_PORT =
-    Number(process.env.GRPC_PORT || 50052);
+    if (!fs.existsSync(tlsKeyPath)) {
+        throw new Error(`gRPC TLS private key file not found: ${tlsKeyPath}`);
+    }
 
-const TLS_CERT_PATH =
-    process.env.GRPC_TLS_CERT_PATH;
-
-const TLS_KEY_PATH =
-    process.env.GRPC_TLS_KEY_PATH;
-
-
-// ==========================================
-// 2. VALIDATE CONFIGURATION
-// ==========================================
-
-if (
-    !Number.isInteger(GRPC_PORT) ||
-    GRPC_PORT < 1 ||
-    GRPC_PORT > 65535
-) {
-    throw new Error("Invalid GRPC_PORT");
+    return { host, port, tlsCertPath, tlsKeyPath };
 }
 
-if (!TLS_CERT_PATH || !TLS_KEY_PATH) {
-    throw new Error(
-        "gRPC TLS certificate configuration is missing"
-    );
+export function createGroupGrpcServer(authFn = authenticateCall, deps = {}) {
+    const server = new grpc.Server({
+        "grpc.max_receive_message_length": 4 * 1024 * 1024,
+        "grpc.max_send_message_length": 4 * 1024 * 1024
+    });
+
+    const handlers = createGroupHandlers(authFn, deps);
+    server.addService(groupProto.GroupService.service, handlers);
+
+    return { server, handlers };
 }
 
-if (!fs.existsSync(TLS_CERT_PATH)) {
-    throw new Error(
-        "gRPC TLS certificate file not found"
-    );
-}
+const defaultInstance = createGroupGrpcServer(authenticateCall);
+const grpcServer = defaultInstance.server;
 
-if (!fs.existsSync(TLS_KEY_PATH)) {
-    throw new Error(
-        "gRPC TLS private key file not found"
-    );
-}
+export function startGrpcServer(options = {}) {
+    const env = options.env ?? process.env;
+    const targetServer = options.server ?? grpcServer;
+    const { host, port, tlsCertPath, tlsKeyPath } = validateGrpcServerConfig(env);
 
-
-// ==========================================
-// 3. CREATE TLS SERVER CREDENTIALS
-// ==========================================
-
-const serverCredentials =
-    grpc.ServerCredentials.createSsl(
+    const serverCredentials = grpc.ServerCredentials.createSsl(
         null,
         [
             {
-                private_key:
-                    fs.readFileSync(TLS_KEY_PATH),
-
-                cert_chain:
-                    fs.readFileSync(TLS_CERT_PATH)
+                private_key: fs.readFileSync(tlsKeyPath),
+                cert_chain: fs.readFileSync(tlsCertPath)
             }
         ],
         false
     );
 
-
-// ==========================================
-// 4. CREATE GRPC SERVER
-// ==========================================
-
-const grpcServer = new grpc.Server({
-
-    // Maximum incoming message size: 4 MB
-    "grpc.max_receive_message_length":
-        4 * 1024 * 1024,
-
-    // Maximum outgoing message size: 4 MB
-    "grpc.max_send_message_length":
-        4 * 1024 * 1024
-});
-
-
-// ==========================================
-// 5. CREATE AUTHENTICATED HANDLERS
-// ==========================================
-
-const groupHandlers = createGroupHandlers(
-    authenticateCall
-);
-
-
-// ==========================================
-// 6. REGISTER GROUP SERVICE
-// ==========================================
-
-grpcServer.addService(
-    groupProto.GroupService.service,
-    groupHandlers
-);
-
-
-// ==========================================
-// 7. START SECURE GRPC SERVER
-// ==========================================
-
-export function startGrpcServer() {
-
     return new Promise((resolve, reject) => {
-
-        const address =
-            `${GRPC_HOST}:${GRPC_PORT}`;
-
-        grpcServer.bindAsync(
-            address,
+        targetServer.bindAsync(
+            `${host}:${port}`,
             serverCredentials,
-
-            (error, port) => {
-
+            (error, boundPort) => {
                 if (error) {
-
-                    console.error(
-                        "Failed to start gRPC server:",
-                        error.message
-                    );
-
+                    console.error("Failed to start Group gRPC server:", error.message);
                     return reject(error);
                 }
 
-                console.log(
-                    "===================================="
-                );
-
-                console.log(
-                    "CircleUp Group gRPC Server"
-                );
-
-                console.log(
-                    `gRPC server running on ${GRPC_HOST}:${port}`
-                );
-
+                console.log("====================================");
+                console.log("CircleUp Group gRPC Server");
+                console.log(`gRPC server running on ${host}:${boundPort}`);
                 console.log("TLS enabled");
+                console.log("Authentication enabled");
+                console.log("====================================");
 
-                console.log(
-                    "Authentication enabled"
-                );
-
-                console.log(
-                    "Registered gRPC methods:"
-                );
-
-                Object.keys(groupHandlers).forEach(
-                    (method, index) => {
-                        console.log(
-                            `${index + 1}. ${method}`
-                        );
-                    }
-                );
-
-                console.log(
-                    "===================================="
-                );
-
-                resolve(grpcServer);
+                resolve({ server: targetServer, port: boundPort });
             }
         );
     });
 }
 
-
-// ==========================================
-// 8. GRACEFUL SERVER SHUTDOWN
-// ==========================================
-
-export function stopGrpcServer() {
-
+export function stopGrpcServer(targetServer = grpcServer) {
     return new Promise((resolve) => {
-
         const timeout = setTimeout(() => {
-
-            console.warn(
-                "Forcing gRPC server shutdown"
-            );
-
-            grpcServer.forceShutdown();
-
+            console.warn("Forcing Group gRPC server shutdown");
+            targetServer.forceShutdown();
             resolve();
-
         }, 10000);
 
-        grpcServer.tryShutdown((error) => {
-
+        targetServer.tryShutdown((error) => {
             clearTimeout(timeout);
-
             if (error) {
-
-                console.error(
-                    "gRPC shutdown error:",
-                    error.message
-                );
-
+                console.error("Group gRPC shutdown error:", error.message);
             } else {
-
-                console.log(
-                    "gRPC server stopped successfully"
-                );
+                console.log("Group gRPC server stopped successfully");
             }
-
             resolve();
         });
     });
 }
+
+export { grpcServer };

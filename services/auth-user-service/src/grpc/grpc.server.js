@@ -13,7 +13,7 @@ import {
 
 import {
     withGroupServiceAuth,
-    withMediaServiceAuth
+    withMediaOrMessagingServiceAuth
 } from "./grpc.auth.js";
 
 import {
@@ -42,8 +42,8 @@ const createAuthGrpcServer = (handlersOverride = null) => {
     const handlers = handlersOverride ?? {
         GetUserProfile: withGroupServiceAuth(getUserProfileHandler),
         GetUsersByIds: withGroupServiceAuth(getUsersByIdsHandler),
-        GetUserDetails: withMediaServiceAuth(getUserDetailsHandler),
-        CheckUserStatus: withMediaServiceAuth(checkUserStatusHandler)
+        GetUserDetails: withMediaOrMessagingServiceAuth(getUserDetailsHandler),
+        CheckUserStatus: withMediaOrMessagingServiceAuth(checkUserStatusHandler)
     };
 
     server.addService(authPackage.AuthService.service, handlers);
@@ -64,8 +64,11 @@ const validateGrpcServerConfig = (env = process.env) => {
 
     const groupKey = env.GROUP_TO_AUTH_GRPC_KEY;
     const mediaKey = env.MEDIA_TO_AUTH_GRPC_KEY;
+    const messagingKey = env.MESSAGING_TO_AUTH_GRPC_KEY;
+    const normalizedNodeEnv = ((env.NODE_ENV ?? process.env.NODE_ENV) || "").trim().toLowerCase();
+    const minPort = normalizedNodeEnv === "test" ? 0 : 1;
 
-    if (!Number.isInteger(GRPC_PORT) || GRPC_PORT < 1 || GRPC_PORT > 65535) {
+    if (!Number.isInteger(GRPC_PORT) || GRPC_PORT < minPort || GRPC_PORT > 65535) {
         throw new Error("Invalid GRPC_PORT configuration");
     }
 
@@ -77,9 +80,15 @@ const validateGrpcServerConfig = (env = process.env) => {
         throw new Error("Invalid MEDIA_TO_AUTH_GRPC_KEY configuration");
     }
 
+    if ((normalizedNodeEnv === "production" || (typeof messagingKey === "string" && messagingKey.trim() !== "")) &&
+        !isValidHex64Key(messagingKey)) {
+        throw new Error("Invalid MESSAGING_TO_AUTH_GRPC_KEY configuration");
+    }
+
     assertDistinctServiceKeys([
         ["GROUP_TO_AUTH_GRPC_KEY", groupKey],
         ["MEDIA_TO_AUTH_GRPC_KEY", mediaKey],
+        ["MESSAGING_TO_AUTH_GRPC_KEY", messagingKey],
         ["AUTH_SERVICE_SECRET", env.AUTH_SERVICE_SECRET],
         ["AUTH_TO_GROUP_GRPC_KEY", env.AUTH_TO_GROUP_GRPC_KEY]
     ]);

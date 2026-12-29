@@ -9,6 +9,9 @@ import {
     startGrpcServer,
     stopGrpcServer
 } from "./grpc/grpc.server.js";
+import { closeLocationClient } from "./grpc/location.client.js";
+import { closeAuthClient } from "./grpc/auth.client.js";
+import { closeMediaClient } from "./grpc/media.client.js";
 
 
 // ==========================================
@@ -108,6 +111,10 @@ async function shutdown() {
 
     console.log("====================================");
     console.log("Shutting down Group Service...");
+
+    closeLocationClient();
+    closeAuthClient();
+    closeMediaClient();
 
     await Promise.all([
         stopRestServer(),

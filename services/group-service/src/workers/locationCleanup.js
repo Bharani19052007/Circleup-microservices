@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import { setTimeout as sleep } from 'node:timers/promises';
 import supabase from '../config/supabase.js';
-import { deleteGroupLocationData, stopMemberLocation } from '../grpc/location.client.js';
+import { deleteGroupLocationData, stopMemberLocation, closeLocationClient } from '../grpc/location.client.js';
 import { getLocationClient } from '../grpc/location.config.js';
 
 const timeout = Number(process.env.LOCATION_GRPC_TIMEOUT_MS || 10000);
@@ -52,5 +52,5 @@ try {
         }
     }
 } finally {
-    client.close();
+    closeLocationClient();
 }

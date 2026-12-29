@@ -1,191 +1,180 @@
-
+import { grpc, getLocationClient, closeLocationClient } from "./location.config.js";
 import {
-    grpc,
-    getLocationClient
-} from "./location.config.js";
+    AppError,
+    RETRYABLE_GRPC_CODES,
+    sleep,
+    isValidUuid,
+    normalizeUuid,
+    isValidHex64Key,
+    assertDistinctServiceKeys,
+    resolveRetryConfig,
+    getDeadlineMs,
+    mapGrpcErrorToAppError,
+    logGrpcClientEvent
+} from "../utils/grpcUtils.js";
 
-// Validate UUID
 function validateUUID(value, fieldName) {
-
-    const pattern =
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-    if (
-        typeof value !== "string" ||
-        !pattern.test(value)
-    ) {
-        throw new Error(`Invalid ${fieldName}`);
+    if (!isValidUuid(value)) {
+        throw new AppError(400, "INVALID_ARGUMENT", `Invalid ${fieldName}`);
     }
+    return normalizeUuid(value);
 }
 
-// Create authentication metadata
-function createMetadata(token, requireJWT = false) {
+function createMetadata(token, requireJWT = false, requestId = null) {
+    const serviceKey = process.env.GROUP_TO_LOCATION_GRPC_KEY?.trim();
 
-    const serviceKey =
-        process.env.GROUP_TO_LOCATION_GRPC_KEY;
-
-    if (!serviceKey?.trim()) {
-        throw new Error(
-            "GROUP_TO_LOCATION_GRPC_KEY is missing"
+    if (!isValidHex64Key(serviceKey)) {
+        throw new AppError(
+            500,
+            "LOCATION_CONFIG_ERROR",
+            "GROUP_TO_LOCATION_GRPC_KEY is missing or invalid"
         );
     }
 
+    assertDistinctServiceKeys(
+        [
+            ["GROUP_TO_LOCATION_GRPC_KEY", serviceKey],
+            ["LOCATION_SERVICE_GRPC_KEY", process.env.LOCATION_SERVICE_GRPC_KEY],
+            ["MEDIA_SERVICE_GRPC_KEY", process.env.MEDIA_SERVICE_GRPC_KEY],
+            ["AUTH_TO_GROUP_GRPC_KEY", process.env.AUTH_TO_GROUP_GRPC_KEY],
+            ["GROUP_TO_AUTH_GRPC_KEY", process.env.GROUP_TO_AUTH_GRPC_KEY],
+            ["GROUP_TO_MEDIA_GRPC_KEY", process.env.GROUP_TO_MEDIA_GRPC_KEY]
+        ],
+        (message) => new AppError(500, "LOCATION_CONFIG_ERROR", message)
+    );
+
     const metadata = new grpc.Metadata();
+    metadata.set("x-service-name", "group-service");
+    metadata.set("x-service-key", serviceKey);
 
-    metadata.set(
-        "x-service-name",
-        "group-service"
-    );
+    if (typeof requestId === "string" && requestId.trim()) {
+        metadata.set("x-request-id", requestId.trim());
+    }
 
-    metadata.set(
-        "x-service-key",
-        serviceKey
-    );
-
-    // JWT required only for read operations
     if (requireJWT) {
-
-        if (
-            typeof token !== "string" ||
-            !token.trim()
-        ) {
-            throw new Error("User JWT is required");
+        if (typeof token !== "string" || !token.trim()) {
+            throw new AppError(401, "USER_AUTH_REQUIRED", "User JWT is required");
         }
 
-        const rawToken = token
-            .replace(/^Bearer\s+/i, "")
-            .trim();
-
+        const rawToken = token.replace(/^Bearer\s+/i, "").trim();
         if (!rawToken) {
-            throw new Error("User JWT is required");
+            throw new AppError(401, "USER_AUTH_REQUIRED", "User JWT is required");
         }
 
-        metadata.set(
-            "authorization",
-            `Bearer ${rawToken}`
-        );
+        metadata.set("authorization", `Bearer ${rawToken}`);
     }
 
     return metadata;
 }
 
-// Common gRPC request function
-async function callLocation(
-    method,
-    request,
-    token = null,
-    requireJWT = false
-) {
-
-    const metadata = createMetadata(
-        token,
-        requireJWT
-    );
-
-    const client = getLocationClient();
-
-    const timeout = Number(
-        process.env.LOCATION_GRPC_TIMEOUT_MS ||
-        10000
-    );
-
-    if (!Number.isFinite(timeout) || timeout <= 0) {
-        throw new Error("Invalid gRPC timeout");
-    }
-
+function invokeOnce(client, method, request, metadata, deadlineMs) {
     return new Promise((resolve, reject) => {
-
         client[method](
             request,
             metadata,
-            {
-                deadline: new Date(
-                    Date.now() + timeout
-                )
-            },
-            (error, response) => {
-
-                if (error) {
-                    return reject(error);
-                }
-
-                resolve(response);
-            }
+            { deadline: new Date(Date.now() + deadlineMs) },
+            (error, response) => (error ? reject(error) : resolve(response))
         );
     });
 }
 
-// RPC 1: Get group live locations
-export async function getGroupLiveLocations(
-    groupId,
-    userId,
-    token
-) {
+async function callLocation(method, request, token = null, requireJWT = false, options = {}) {
+    const requestId = typeof options.requestId === "string" && options.requestId.trim()
+        ? options.requestId.trim()
+        : null;
+    const metadata = createMetadata(token, requireJWT, requestId);
+    const client = getLocationClient();
+    const deadlineMs = getDeadlineMs(options.deadlineMs, process.env.LOCATION_GRPC_TIMEOUT_MS, 10000);
+    const { maxAttempts, retryDelayMs } = resolveRetryConfig(options);
 
-    validateUUID(groupId, "group ID");
-    validateUUID(userId, "user ID");
+    let lastError = null;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+        const startedAt = Date.now();
+        try {
+            const response = await invokeOnce(client, method, request, metadata, deadlineMs);
+            logGrpcClientEvent({
+                service: "group-service",
+                targetService: "location-service",
+                requestId,
+                rpcMethod: method,
+                grpcStatus: grpc.status.OK,
+                attempt,
+                startedAt
+            });
+            return response;
+        } catch (error) {
+            lastError = error;
+            logGrpcClientEvent({
+                service: "group-service",
+                targetService: "location-service",
+                requestId,
+                rpcMethod: method,
+                grpcStatus: error?.code ?? "ERROR",
+                attempt,
+                startedAt
+            });
 
+            const shouldRetry = attempt < maxAttempts && RETRYABLE_GRPC_CODES.has(error?.code);
+            if (!shouldRetry) {
+                throw mapGrpcErrorToAppError("Location", "LOCATION", error);
+            }
+
+            if (retryDelayMs > 0) {
+                await sleep(retryDelayMs * attempt);
+            }
+        }
+    }
+
+    throw mapGrpcErrorToAppError("Location", "LOCATION", lastError);
+}
+
+export async function getGroupLiveLocations(groupId, userId, token, options = {}) {
     return callLocation(
         "getGroupLiveLocations",
         {
-            group_id: groupId,
-            user_id: userId
+            group_id: validateUUID(groupId, "group ID"),
+            user_id: validateUUID(userId, "user ID")
         },
         token,
-        true
+        true,
+        options
     );
 }
 
-// RPC 2: Get group pins
-export async function getGroupPins(
-    groupId,
-    userId,
-    token
-) {
-
-    validateUUID(groupId, "group ID");
-    validateUUID(userId, "user ID");
-
+export async function getGroupPins(groupId, userId, token, options = {}) {
     return callLocation(
         "getGroupPins",
         {
-            group_id: groupId,
-            user_id: userId
+            group_id: validateUUID(groupId, "group ID"),
+            user_id: validateUUID(userId, "user ID")
         },
         token,
-        true
+        true,
+        options
     );
 }
 
-// RPC 3: Delete group location data
-export async function deleteGroupLocationData(
-    groupId
-) {
-
-    validateUUID(groupId, "group ID");
-
+export async function deleteGroupLocationData(groupId, options = {}) {
     return callLocation(
         "deleteGroupLocationData",
-        {
-            group_id: groupId
-        }
+        { group_id: validateUUID(groupId, "group ID") },
+        null,
+        false,
+        options
     );
 }
 
-// RPC 4: Stop member location sharing
-export async function stopMemberLocation(
-    groupId,
-    userId
-) {
-
-    validateUUID(groupId, "group ID");
-    validateUUID(userId, "user ID");
-
+export async function stopMemberLocation(groupId, userId, options = {}) {
     return callLocation(
         "stopMemberLocation",
         {
-            group_id: groupId,
-            user_id: userId
-        }
+            group_id: validateUUID(groupId, "group ID"),
+            user_id: validateUUID(userId, "user ID")
+        },
+        null,
+        false,
+        options
     );
 }
+
+export { closeLocationClient };
