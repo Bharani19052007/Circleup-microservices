@@ -10,6 +10,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const SERVICE_DIR = path.resolve(__dirname, "..");
 
+process.env.DOTENV_CONFIG_PATH ||= os.devNull;
 process.env.SUPABASE_URL ||= "https://example.supabase.co";
 process.env.SUPABASE_SECRET_KEY ||= "sb_secret_test_placeholder";
 process.env.SUPABASE_SCHEMA ||= "group_service";
@@ -130,7 +131,7 @@ test("Group gRPC server validates fail-closed config and rejects duplicate/inval
             GRPC_TLS_CERT_PATH: groupCertPath,
             GRPC_TLS_KEY_PATH: groupKeyPath
         }),
-        /must be distinct/
+        /must be(?: a)? distinct/
     );
 
     assert.throws(
@@ -143,7 +144,7 @@ test("Group gRPC server validates fail-closed config and rejects duplicate/inval
             GRPC_TLS_CERT_PATH: groupCertPath,
             GRPC_TLS_KEY_PATH: groupKeyPath
         }),
-        /must be distinct/
+        /must be(?: a)? distinct/
     );
 
     assert.throws(

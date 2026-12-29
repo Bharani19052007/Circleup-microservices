@@ -4,14 +4,17 @@ import { createServer } from "node:http";
 import { once } from "node:events";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { devNull } from "node:os";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const SERVICE_DIR = path.resolve(__dirname, "..");
 
+process.env.DOTENV_CONFIG_PATH ||= devNull;
 process.env.NODE_ENV = "test";
 process.env.SUPABASE_URL ||= "https://example.supabase.co";
 process.env.SUPABASE_SECRET_KEY ||= "sb_secret_test_placeholder";
+process.env.SUPABASE_SCHEMA ||= "group_service";
 process.env.AUTH_SUPABASE_URL ||= "https://example.supabase.co";
 process.env.AUTH_SUPABASE_PUBLISHABLE_KEY ||= "sb_publishable_test_placeholder";
 
@@ -57,7 +60,7 @@ test("Group REST enforces sanitized x-request-id, fail-closed CORS, 400 malforme
         });
         assert.equal(badJson.status, 400);
         const body = await badJson.json();
-        assert.equal(body.message, "Invalid JSON request body");
+        assert.equal(body.message, "Invalid JSON payload");
 
         const r1 = await fetch(`${baseUrl}/api/groups`);
         assert.equal(r1.status, 401);
@@ -72,8 +75,8 @@ test("Group REST enforces sanitized x-request-id, fail-closed CORS, 400 malforme
 
 test("Group & invitation input validation bounds description length and email length", async () => {
     await assert.rejects(
-        () => createGroup("Valid Group", "x".repeat(1001), "11111111-1111-4111-8111-111111111111"),
-        (err) => err.statusCode === 400 && /1000/.test(err.message)
+        () => createGroup("Valid Group", "x".repeat(501), "11111111-1111-4111-8111-111111111111"),
+        (err) => err.statusCode === 400 && /500/.test(err.message)
     );
 
     await assert.rejects(

@@ -3,17 +3,31 @@ export function errorHandler(err, req, res, next) {
         return next(err);
     }
 
-    if (err?.type === "entity.too.large") {
-        return res.status(413).json({
+    if (
+        err?.type === "entity.parse.failed" ||
+        (err instanceof SyntaxError && err?.status === 400 && "body" in err)
+    ) {
+        return res.status(400).json({
             success: false,
-            message: "Request payload too large"
+            message: "Invalid JSON payload"
         });
     }
 
-    if (err?.type === "entity.parse.failed" || err instanceof SyntaxError) {
-        return res.status(400).json({
+    if (err?.type === "entity.too.large" || err?.status === 413) {
+        return res.status(413).json({
             success: false,
-            message: "Invalid JSON request body"
+            message: "Request body too large"
+        });
+    }
+
+    if (
+        err?.type === "charset.unsupported" ||
+        err?.type === "encoding.unsupported" ||
+        err?.status === 415
+    ) {
+        return res.status(415).json({
+            success: false,
+            message: "Unsupported request encoding"
         });
     }
 
@@ -24,7 +38,11 @@ export function errorHandler(err, req, res, next) {
         });
     }
 
-    console.error("Group Service Error:", err?.code || err?.name || "INTERNAL");
+    console.error("Unhandled REST error", {
+        name: err?.name,
+        code: err?.code,
+        status: err?.status ?? err?.statusCode
+    });
     return res.status(500).json({
         success: false,
         message: "Internal server error"

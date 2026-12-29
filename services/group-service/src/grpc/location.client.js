@@ -13,6 +13,9 @@ import {
     logGrpcClientEvent
 } from "../utils/grpcUtils.js";
 
+import {
+    findReusedKeyName
+} from "./grpc.keys.js";
 function validateUUID(value, fieldName) {
     if (!isValidUuid(value)) {
         throw new AppError(400, "INVALID_ARGUMENT", `Invalid ${fieldName}`);
@@ -27,7 +30,15 @@ function createMetadata(token, requireJWT = false, requestId = null) {
         throw new AppError(
             500,
             "LOCATION_CONFIG_ERROR",
-            "GROUP_TO_LOCATION_GRPC_KEY is missing or invalid"
+            "GROUP_TO_LOCATION_GRPC_KEY must be a 64-character hexadecimal key"
+        );
+    }
+
+    if (findReusedKeyName("GROUP_TO_LOCATION_GRPC_KEY", serviceKey) !== null) {
+        throw new AppError(
+            500,
+            "LOCATION_CONFIG_ERROR",
+            "Use distinct service keys for each direction"
         );
     }
 
@@ -37,10 +48,11 @@ function createMetadata(token, requireJWT = false, requestId = null) {
             ["LOCATION_SERVICE_GRPC_KEY", process.env.LOCATION_SERVICE_GRPC_KEY],
             ["MEDIA_SERVICE_GRPC_KEY", process.env.MEDIA_SERVICE_GRPC_KEY],
             ["AUTH_TO_GROUP_GRPC_KEY", process.env.AUTH_TO_GROUP_GRPC_KEY],
+            ["MESSAGING_TO_GROUP_GRPC_KEY", process.env.MESSAGING_TO_GROUP_GRPC_KEY],
             ["GROUP_TO_AUTH_GRPC_KEY", process.env.GROUP_TO_AUTH_GRPC_KEY],
             ["GROUP_TO_MEDIA_GRPC_KEY", process.env.GROUP_TO_MEDIA_GRPC_KEY]
         ],
-        (message) => new AppError(500, "LOCATION_CONFIG_ERROR", message)
+        () => new AppError(500, "LOCATION_CONFIG_ERROR", "Use distinct service keys for each direction")
     );
 
     const metadata = new grpc.Metadata();
@@ -57,7 +69,7 @@ function createMetadata(token, requireJWT = false, requestId = null) {
         }
 
         const rawToken = token.replace(/^Bearer\s+/i, "").trim();
-        if (!rawToken) {
+        if (!rawToken || /[\s,]/.test(rawToken)) {
             throw new AppError(401, "USER_AUTH_REQUIRED", "User JWT is required");
         }
 

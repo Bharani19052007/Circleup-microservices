@@ -2,12 +2,12 @@ import "dotenv/config";
 import { randomUUID } from "node:crypto";
 
 import { grpc } from "./grpc.config.js";
-import supabaseAuth from "../config/supabaseAuth.js";
 import {
-    isValidHex64Key,
-    verifyHex64Key,
-    assertDistinctServiceKeys
-} from "../utils/grpcUtils.js";
+    assertDistinctHexKey,
+    resolveAuthToGroupKey
+} from "./grpc.keys.js";
+import supabaseAuth from "../config/supabaseAuth.js";
+import { verifyHex64Key } from "../utils/grpcUtils.js";
 
 const GROUP_ALL_METHODS = new Set([
     "/circleup.group.v1.GroupService/CheckGroupExists",
@@ -47,37 +47,36 @@ function getMetadataValue(call, key) {
 }
 
 export function validateGroupAuthConfig(env = process.env) {
-    const mediaServiceKey = env.MEDIA_SERVICE_GRPC_KEY?.trim();
-    const locationServiceKey = env.LOCATION_SERVICE_GRPC_KEY?.trim();
-    const authServiceKey = env.AUTH_TO_GROUP_GRPC_KEY?.trim();
-    const messagingServiceKey = env.MESSAGING_TO_GROUP_GRPC_KEY?.trim();
     const isProduction = ((env.NODE_ENV ?? process.env.NODE_ENV) || "").trim().toLowerCase() === "production";
 
-    if (!isValidHex64Key(mediaServiceKey)) {
-        throw new Error("MEDIA_SERVICE_GRPC_KEY is missing or invalid");
+    const mediaServiceKey = assertDistinctHexKey(
+        "MEDIA_SERVICE_GRPC_KEY",
+        env.MEDIA_SERVICE_GRPC_KEY?.trim(),
+        { required: true, env }
+    );
+
+    const locationServiceKey = assertDistinctHexKey(
+        "LOCATION_SERVICE_GRPC_KEY",
+        env.LOCATION_SERVICE_GRPC_KEY?.trim(),
+        { env }
+    );
+
+    const resolvedAuthKey = resolveAuthToGroupKey(env);
+    const authServiceKey = assertDistinctHexKey(
+        "AUTH_TO_GROUP_GRPC_KEY",
+        resolvedAuthKey.value?.trim(),
+        { env }
+    );
+
+    if (resolvedAuthKey.deprecated) {
+        console.warn("AUTH_SERVICE_GRPC_KEY is deprecated; migrate to AUTH_TO_GROUP_GRPC_KEY");
     }
 
-    if (!isValidHex64Key(locationServiceKey)) {
-        throw new Error("LOCATION_SERVICE_GRPC_KEY is missing or must be a valid 64-character hex key");
-    }
-
-    if (!isValidHex64Key(authServiceKey)) {
-        throw new Error("AUTH_TO_GROUP_GRPC_KEY is missing or must be a valid 64-character hex key");
-    }
-
-    if ((isProduction || messagingServiceKey) && !isValidHex64Key(messagingServiceKey)) {
-        throw new Error("MESSAGING_TO_GROUP_GRPC_KEY is missing or must be a valid 64-character hex key");
-    }
-
-    assertDistinctServiceKeys([
-        ["MEDIA_SERVICE_GRPC_KEY", mediaServiceKey],
-        ["LOCATION_SERVICE_GRPC_KEY", locationServiceKey],
-        ["AUTH_TO_GROUP_GRPC_KEY", authServiceKey],
-        ["MESSAGING_TO_GROUP_GRPC_KEY", messagingServiceKey],
-        ["GROUP_TO_AUTH_GRPC_KEY", env.GROUP_TO_AUTH_GRPC_KEY],
-        ["GROUP_TO_LOCATION_GRPC_KEY", env.GROUP_TO_LOCATION_GRPC_KEY],
-        ["GROUP_TO_MEDIA_GRPC_KEY", env.GROUP_TO_MEDIA_GRPC_KEY]
-    ]);
+    const messagingServiceKey = assertDistinctHexKey(
+        "MESSAGING_TO_GROUP_GRPC_KEY",
+        env.MESSAGING_TO_GROUP_GRPC_KEY?.trim(),
+        { required: isProduction, env }
+    );
 
     return {
         mediaServiceKey,
@@ -211,7 +210,7 @@ export function createAuthenticateCall(env = process.env, authClient = supabaseA
     };
 }
 
-let defaultAuthenticateCall = null;
+let defaultAuthenticateCall = createAuthenticateCall(process.env, supabaseAuth);
 
 export async function authenticateCall(call, requireUser = true) {
     if (!defaultAuthenticateCall) {

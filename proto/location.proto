@@ -20,7 +20,7 @@ service LocationService {
         returns (StopMemberLocationResponse);
 }
 
-// Auth Service ΓÇö Stop user location sharing
+// Auth Service — Stop user location sharing
 
 enum StopScope {
     STOP_SCOPE_UNSPECIFIED = 0;

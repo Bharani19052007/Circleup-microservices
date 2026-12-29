@@ -1,5 +1,10 @@
 import * as groupRepository from "../repositories/group.repository.js";
 
+const MAX_GROUP_NAME_LENGTH = 100;
+const MAX_GROUP_DESCRIPTION_LENGTH = 500;
+const UUID_REGEX =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function createError(message, statusCode) {
     const error = new Error(message);
     error.statusCode = statusCode;
@@ -18,9 +23,9 @@ export async function createGroup(name, description, ownerId) {
 
     const groupName = name.trim();
 
-    if (groupName.length > 100) {
+    if (groupName.length > MAX_GROUP_NAME_LENGTH) {
         throw createError(
-            "Group name cannot exceed 100 characters",
+            `Group name cannot exceed ${MAX_GROUP_NAME_LENGTH} characters`,
             400
         );
     }
@@ -35,9 +40,9 @@ export async function createGroup(name, description, ownerId) {
 
     const groupDescription = description?.trim() || null;
 
-    if (groupDescription && groupDescription.length > 1000) {
+    if (groupDescription && groupDescription.length > MAX_GROUP_DESCRIPTION_LENGTH) {
         throw createError(
-            "Group description cannot exceed 1000 characters",
+            `Group description cannot exceed ${MAX_GROUP_DESCRIPTION_LENGTH} characters`,
             400
         );
     }
@@ -111,10 +116,7 @@ export async function updateGroup(groupId, userId, body) {
         );
     }
 
-    const uuidRegex =
-        /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-    if (!groupId || !uuidRegex.test(groupId)) {
+    if (typeof groupId !== "string" || !UUID_REGEX.test(groupId)) {
         throw createError(
             "Invalid group ID", 400
         );
@@ -152,9 +154,9 @@ export async function updateGroup(groupId, userId, body) {
             );
         }
 
-        if (body.name.trim().length > 100) {
+        if (body.name.trim().length > MAX_GROUP_NAME_LENGTH) {
             throw createError(
-                "Group name cannot exceed 100 characters",
+                `Group name cannot exceed ${MAX_GROUP_NAME_LENGTH} characters`,
                 400
             );
         }
@@ -175,9 +177,9 @@ export async function updateGroup(groupId, userId, body) {
         }
 
         const trimmedDescription = body.description?.trim() || null;
-        if (trimmedDescription && trimmedDescription.length > 1000) {
+        if (trimmedDescription && trimmedDescription.length > MAX_GROUP_DESCRIPTION_LENGTH) {
             throw createError(
-                "Group description cannot exceed 1000 characters",
+                `Group description cannot exceed ${MAX_GROUP_DESCRIPTION_LENGTH} characters`,
                 400
             );
         }
