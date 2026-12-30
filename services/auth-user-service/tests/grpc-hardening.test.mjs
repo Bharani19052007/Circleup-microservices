@@ -36,7 +36,8 @@ const {
 const {
     withGroupServiceAuth,
     withMediaServiceAuth,
-    withMediaOrMessagingServiceAuth
+    withMediaOrMessagingServiceAuth,
+    withGroupMediaOrMessagingServiceAuth
 } = await import(`${SERVICE_DIR}/src/grpc/grpc.auth.js`);
 const {
     stopUserLocationSharing,
@@ -352,7 +353,7 @@ test("Group and Media RPC authorization is strictly isolated in both directions 
         GetUserProfile: withGroupServiceAuth(handlers.getUserProfileHandler),
         GetUsersByIds: withGroupServiceAuth(handlers.getUsersByIdsHandler),
         GetUserDetails: withMediaOrMessagingServiceAuth(handlers.getUserDetailsHandler),
-        CheckUserStatus: withMediaOrMessagingServiceAuth(handlers.checkUserStatusHandler)
+        CheckUserStatus: withGroupMediaOrMessagingServiceAuth(handlers.checkUserStatusHandler)
     });
 
     const PROTO_PATH = path.join(SERVICE_DIR, "src/proto/auth.proto");
@@ -398,19 +399,31 @@ test("Group and Media RPC authorization is strictly isolated in both directions 
                 client[method](req, md, (err, resp) => (err ? reject(err) : resolve(resp)));
             });
 
-        // Group allowed on Group RPCs, rejected on Media RPCs
+        // Group allowed on Group RPCs and CheckUserStatus, rejected on GetUserDetails
         const prof = await rpc("GetUserProfile", { user_id: VALID_UUID_1 }, "group-service", GROUP_KEY);
         assert.equal(prof.profile.id, VALID_UUID_1);
 
         const batch = await rpc("GetUsersByIds", { user_ids: [VALID_UUID_1] }, "group-service", GROUP_KEY);
         assert.equal(batch.profiles.length, 1);
 
+        const groupStatus = await rpc("CheckUserStatus", { user_id: VALID_UUID_1 }, "group-service", GROUP_KEY);
+        assert.equal(groupStatus.exists, true);
+        assert.equal(groupStatus.active, true);
+
         await assert.rejects(
             () => rpc("GetUserDetails", { user_id: VALID_UUID_1 }, "group-service", GROUP_KEY),
             (e) => e.code === grpc.status.UNAUTHENTICATED
         );
         await assert.rejects(
-            () => rpc("CheckUserStatus", { user_id: VALID_UUID_1 }, "group-service", GROUP_KEY),
+            () => rpc("CheckUserStatus", { user_id: VALID_UUID_1 }, "group-service", MEDIA_KEY),
+            (e) => e.code === grpc.status.UNAUTHENTICATED
+        );
+        await assert.rejects(
+            () => rpc("CheckUserStatus", { user_id: VALID_UUID_1 }, "location-service", LOCATION_KEY),
+            (e) => e.code === grpc.status.UNAUTHENTICATED
+        );
+        await assert.rejects(
+            () => rpc("CheckUserStatus", { user_id: VALID_UUID_1 }, "unknown-service", GROUP_KEY),
             (e) => e.code === grpc.status.UNAUTHENTICATED
         );
 

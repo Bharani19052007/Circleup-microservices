@@ -194,11 +194,15 @@ export async function getUsersByIds(userIds, options = {}) {
         }
     }
 
-    return callAuth(
+    const response = await callAuth(
         "GetUsersByIds",
         { user_ids: normalizedIds },
         options
     );
+    return {
+        ...response,
+        profiles: Array.isArray(response?.profiles) ? response.profiles : []
+    };
 }
 
 export async function checkUserStatus(userId, options = {}) {

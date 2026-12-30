@@ -13,7 +13,8 @@ import {
 
 import {
     withGroupServiceAuth,
-    withMediaOrMessagingServiceAuth
+    withMediaOrMessagingServiceAuth,
+    withGroupMediaOrMessagingServiceAuth
 } from "./grpc.auth.js";
 
 import {
@@ -43,7 +44,7 @@ const createAuthGrpcServer = (handlersOverride = null) => {
         GetUserProfile: withGroupServiceAuth(getUserProfileHandler),
         GetUsersByIds: withGroupServiceAuth(getUsersByIdsHandler),
         GetUserDetails: withMediaOrMessagingServiceAuth(getUserDetailsHandler),
-        CheckUserStatus: withMediaOrMessagingServiceAuth(checkUserStatusHandler)
+        CheckUserStatus: withGroupMediaOrMessagingServiceAuth(checkUserStatusHandler)
     };
 
     server.addService(authPackage.AuthService.service, handlers);

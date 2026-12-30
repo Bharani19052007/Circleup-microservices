@@ -8,7 +8,8 @@ import {
     isLocationMediaE2eEnabled,
     createExpiredJwt,
     httpRequest,
-    assertNoSensitiveLeak
+    assertNoSensitiveLeak,
+    runInContainer
 } from "./helpers.mjs";
 
 test("REST Health & X-Request-Id correlation across all four running microservices", async () => {
@@ -85,6 +86,19 @@ test(
             : "BLOCKED: Location/Media E2E requires CIRCLEUP_LOCATION_MEDIA_ISOLATED=true"
     },
     async () => {
+        const [authEnv, groupEnv, locEnv, mediaEnv] = await Promise.all([
+            runInContainer("auth-user-service", `console.log("__RESULT__:" + JSON.stringify({ url: process.env.SUPABASE_URL }));`),
+            runInContainer("group-service", `console.log("__RESULT__:" + JSON.stringify({ url: process.env.SUPABASE_URL, authUrl: process.env.AUTH_SUPABASE_URL }));`),
+            runInContainer("location-service", `console.log("__RESULT__:" + JSON.stringify({ url: process.env.SUPABASE_URL }));`),
+            runInContainer("media-service", `console.log("__RESULT__:" + JSON.stringify({ url: process.env.SUPABASE_URL, authUrl: process.env.AUTH_SUPABASE_URL }));`)
+        ]);
+        assert.equal(authEnv.url, "http://supabase_kong_circleup:8000");
+        assert.equal(groupEnv.url, "http://supabase_kong_circleup:8000");
+        assert.equal(groupEnv.authUrl, "http://supabase_kong_circleup:8000");
+        assert.equal(locEnv.url, "http://supabase_kong_circleup:8000");
+        assert.equal(mediaEnv.url, "http://supabase_kong_circleup:8000");
+        assert.equal(mediaEnv.authUrl, "http://supabase_kong_circleup:8000");
+
         const suffix = `${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
         const password = `Tst!${crypto.randomBytes(12).toString("hex")}9a`;
         const emailA = `circleup-int-a-${suffix}@example.com`;
