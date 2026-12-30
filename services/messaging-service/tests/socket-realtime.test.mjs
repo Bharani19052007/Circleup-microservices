@@ -550,41 +550,65 @@ test("Socket.IO enforces room auth, 1:1 & group delivery, persist-before-broadca
             const seqs = concResults.map((r) => r.data.seq).sort((x, y) => x - y);
             assert.deepEqual(seqs, [2, 3, 4]);
 
-            // Verify persistence directly in DB
+            // Verify persistence and exact sender attribution directly in DB
             const dbRows = await dbPool.query(
-                `SELECT seq, body FROM messaging_service.messages WHERE conversation_id = $1 ORDER BY seq ASC`,
+                `SELECT seq, sender_id, body FROM messaging_service.messages WHERE conversation_id = $1 ORDER BY seq ASC`,
                 [dmConvId]
             );
             assert.deepEqual(dbRows.rows.map((r) => Number(r.seq)), [1, 2, 3, 4]);
+            const expectedSendersBySeq = new Map([
+                [Number(concResults[0].data.seq), USER_A],
+                [Number(concResults[1].data.seq), USER_B],
+                [Number(concResults[2].data.seq), USER_A]
+            ]);
+            for (const row of dbRows.rows) {
+                const s = Number(row.seq);
+                if (expectedSendersBySeq.has(s)) {
+                    assert.equal(row.sender_id, expectedSendersBySeq.get(s));
+                }
+            }
 
             // 8. Delivery & Read receipts + watermark monotonicity
-            // Server broadcast of seq 4 (sent by USER_A) does NOT auto-mark delivered for USER_B
+            // Derive expected pre-receipt watermarks from the actual committed seq values:
+            // send_message_tx advances only the sender's own watermark, never a recipient's.
+            const bSentSeq = Number(concResults[1].data.seq);
             const preState = await dbPool.query(
                 `SELECT last_delivered_seq, last_read_seq FROM messaging_service.user_conversation_state WHERE conversation_id = $1 AND user_id = $2`,
                 [dmConvId, USER_B]
             );
-            assert.equal(Number(preState.rows[0].last_delivered_seq) < 4, true);
+            assert.equal(Number(preState.rows[0].last_delivered_seq), bSentSeq);
+            assert.equal(Number(preState.rows[0].last_read_seq), bSentSeq);
             const preReceiptMsg4 = await dbPool.query(
                 `SELECT COUNT(*)::int AS cnt FROM messaging_service.message_receipts mr INNER JOIN messaging_service.messages m ON m.id = mr.message_id WHERE m.conversation_id = $1 AND m.seq = 4 AND mr.user_id = $2`,
                 [dmConvId, USER_B]
             );
             assert.equal(preReceiptMsg4.rows[0].cnt, 0);
 
-            const delivReceiptPromise = waitForEvent(sA1, "receipt:updated", 3000, (p) => p.type === "delivered");
+            let delivReceiptPromise = null;
+            let readReceiptPromise = null;
+            if (bSentSeq < 4) {
+                delivReceiptPromise = waitForEvent(sA1, "receipt:updated", 3000, (p) => p.type === "delivered");
+            }
             const delivAck = await emitWithAck(sB, "message:delivered", { conversationId: dmConvId, upToSeq: 4 });
-            const delivEv = await delivReceiptPromise;
             assert.equal(delivAck.ok, true);
             assert.equal(delivAck.data.lastDeliveredSeq, 4);
-            assert.equal(delivEv.userId, USER_B);
-            assert.equal(delivEv.lastDeliveredSeq, 4);
+            if (delivReceiptPromise) {
+                const delivEv = await delivReceiptPromise;
+                assert.equal(delivEv.userId, USER_B);
+                assert.equal(delivEv.lastDeliveredSeq, 4);
+            }
 
-            const readReceiptPromise = waitForEvent(sA1, "receipt:updated", 3000, (p) => p.type === "read");
+            if (bSentSeq < 4) {
+                readReceiptPromise = waitForEvent(sA1, "receipt:updated", 3000, (p) => p.type === "read");
+            }
             const readAck = await emitWithAck(sB, "message:read", { conversationId: dmConvId, upToSeq: 4 });
-            const readEv = await readReceiptPromise;
             assert.equal(readAck.ok, true);
             assert.equal(readAck.data.lastReadSeq, 4);
             assert.equal(readAck.data.unreadCount, 0);
-            assert.equal(readEv.lastReadSeq, 4);
+            if (readReceiptPromise) {
+                const readEv = await readReceiptPromise;
+                assert.equal(readEv.lastReadSeq, 4);
+            }
 
             // Monotonicity: trying to move watermark backwards to seq 1 must keep 4
             const backwardDeliv = await emitWithAck(sB, "message:delivered", { conversationId: dmConvId, upToSeq: 1 });
@@ -605,6 +629,40 @@ test("Socket.IO enforces room auth, 1:1 & group delivery, persist-before-broadca
             const clearedSync = await emitWithAck(sB, "conversation:sync", { conversationId: dmConvId, afterSeq: 0 });
             assert.equal(clearedSync.ok, true);
             assert.deepEqual(clearedSync.data.messages.map((m) => m.seq), [4]);
+
+            // Always verify recipient receipt:updated broadcast on a deterministic USER_A-sent message,
+            // even when USER_B won seq 4 in the concurrent burst above.
+            if (bSentSeq === 4) {
+                const seq5Recv = waitForEvent(sB, "message:new", 3000, (p) => p.conversationId === dmConvId);
+                const seq5Ack = await emitWithAck(sA1, "message:send", {
+                    conversationId: dmConvId,
+                    clientMsgId: crypto.randomUUID(),
+                    body: "deterministic-receipt-check"
+                });
+                assert.equal(seq5Ack.ok, true);
+                assert.equal(Number(seq5Ack.data.seq), 5);
+                await seq5Recv;
+                const postState = await dbPool.query(
+                    `SELECT last_delivered_seq, last_read_seq FROM messaging_service.user_conversation_state WHERE conversation_id = $1 AND user_id = $2`,
+                    [dmConvId, USER_B]
+                );
+                assert.equal(Number(postState.rows[0].last_delivered_seq), 4);
+                assert.equal(Number(postState.rows[0].last_read_seq), 4);
+                const deliv5P = waitForEvent(sA1, "receipt:updated", 3000, (p) => p.type === "delivered");
+                const deliv5 = await emitWithAck(sB, "message:delivered", { conversationId: dmConvId, upToSeq: 5 });
+                const deliv5Ev = await deliv5P;
+                assert.equal(deliv5.ok, true);
+                assert.equal(deliv5.data.lastDeliveredSeq, 5);
+                assert.equal(deliv5Ev.userId, USER_B);
+                assert.equal(deliv5Ev.lastDeliveredSeq, 5);
+                const read5P = waitForEvent(sA1, "receipt:updated", 3000, (p) => p.type === "read");
+                const read5 = await emitWithAck(sB, "message:read", { conversationId: dmConvId, upToSeq: 5 });
+                const read5Ev = await read5P;
+                assert.equal(read5.ok, true);
+                assert.equal(read5.data.lastReadSeq, 5);
+                assert.equal(read5.data.unreadCount, 0);
+                assert.equal(read5Ev.lastReadSeq, 5);
+            }
 
             // Non-participant sync rejected
             const outSync = await emitWithAck(sOut, "conversation:sync", { conversationId: dmConvId, afterSeq: 0 });

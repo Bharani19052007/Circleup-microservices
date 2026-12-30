@@ -1,4 +1,4 @@
-import { getDbPool, runInTransaction as runInTx } from "../config/db.js";
+import { getDbPool, runInActorTransaction } from "../config/db.js";
 import { AppError, requireUuid } from "../utils/errors.js";
 
 async function assertParticipantAndConversationMaxSeq(client, conversationId, userId) {
@@ -35,7 +35,7 @@ export async function markDelivered({ conversationId, userId, upToSeq }, db = nu
         throw new AppError(400, "INVALID_SEQUENCE", "upToSeq must be a non-negative integer");
     }
 
-    return runInTx(db, async (client) => {
+    return runInActorTransaction(uid, db, async (client) => {
         const maxSeq = await assertParticipantAndConversationMaxSeq(client, cid, uid);
         const effectiveSeq = Math.min(requestedSeq, maxSeq);
 
@@ -97,7 +97,7 @@ export async function markRead({ conversationId, userId, upToSeq }, db = null) {
         throw new AppError(400, "INVALID_SEQUENCE", "upToSeq must be a non-negative integer");
     }
 
-    return runInTx(db, async (client) => {
+    return runInActorTransaction(uid, db, async (client) => {
         const maxSeq = await assertParticipantAndConversationMaxSeq(client, cid, uid);
         const effectiveSeq = Math.min(requestedSeq, maxSeq);
 
@@ -180,37 +180,39 @@ export async function getConversationReadWatermarks({ conversationId, userId }, 
     const cid = requireUuid(conversationId, "conversationId");
     const uid = requireUuid(userId, "userId");
 
-    const participantCheck = await db.query(
-        `
-        SELECT 1
-        FROM messaging_service.conversation_participants
-        WHERE conversation_id = $1 AND user_id = $2 AND is_active = TRUE
-        `,
-        [cid, uid]
-    );
-    if (participantCheck.rowCount === 0) {
-        throw new AppError(403, "FORBIDDEN_PARTICIPANT", "User is not an active participant");
-    }
+    return runInActorTransaction(uid, db, async (client) => {
+        const participantCheck = await client.query(
+            `
+            SELECT 1
+            FROM messaging_service.conversation_participants
+            WHERE conversation_id = $1 AND user_id = $2 AND is_active = TRUE
+            `,
+            [cid, uid]
+        );
+        if (participantCheck.rowCount === 0) {
+            throw new AppError(403, "FORBIDDEN_PARTICIPANT", "User is not an active participant");
+        }
 
-    const res = await db.query(
-        `
-        SELECT
-            ucs.user_id,
-            ucs.last_delivered_seq,
-            ucs.last_read_seq,
-            ucs.updated_at
-        FROM messaging_service.user_conversation_state ucs
-        INNER JOIN messaging_service.conversation_participants cp
-            ON cp.conversation_id = ucs.conversation_id AND cp.user_id = ucs.user_id AND cp.is_active = TRUE
-        WHERE ucs.conversation_id = $1
-        `,
-        [cid]
-    );
+        const res = await client.query(
+            `
+            SELECT
+                ucs.user_id,
+                ucs.last_delivered_seq,
+                ucs.last_read_seq,
+                ucs.updated_at
+            FROM messaging_service.user_conversation_state ucs
+            INNER JOIN messaging_service.conversation_participants cp
+                ON cp.conversation_id = ucs.conversation_id AND cp.user_id = ucs.user_id AND cp.is_active = TRUE
+            WHERE ucs.conversation_id = $1
+            `,
+            [cid]
+        );
 
-    return res.rows.map((r) => ({
-        userId: r.user_id,
-        lastDeliveredSeq: Number(r.last_delivered_seq),
-        lastReadSeq: Number(r.last_read_seq),
-        updatedAt: r.updated_at
-    }));
+        return res.rows.map((r) => ({
+            userId: r.user_id,
+            lastDeliveredSeq: Number(r.last_delivered_seq),
+            lastReadSeq: Number(r.last_read_seq),
+            updatedAt: r.updated_at
+        }));
+    });
 }

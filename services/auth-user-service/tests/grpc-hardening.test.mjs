@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import grpc from "@grpc/grpc-js";
@@ -10,6 +12,49 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const SERVICE_DIR = path.resolve(__dirname, "..");
 
+const DEFAULT_CERT_DIR = path.join(SERVICE_DIR, "certs");
+let tempCertDir = null;
+
+function ensureTestCertDir() {
+    if (process.env.AUTH_TEST_CERT_DIR) {
+        return process.env.AUTH_TEST_CERT_DIR;
+    }
+    if (
+        fs.existsSync(path.join(DEFAULT_CERT_DIR, "circleup-ca.pem")) &&
+        fs.existsSync(path.join(DEFAULT_CERT_DIR, "auth.crt")) &&
+        fs.existsSync(path.join(DEFAULT_CERT_DIR, "auth-service.key"))
+    ) {
+        return DEFAULT_CERT_DIR;
+    }
+
+    tempCertDir = fs.mkdtempSync(path.join(os.tmpdir(), "circleup-auth-grpc-test-"));
+    const openssl = process.env.OPENSSL_EXE || "openssl";
+    const caKey = path.join(tempCertDir, "ca.key");
+    const caCert = path.join(tempCertDir, "circleup-ca.pem");
+    const srvKey = path.join(tempCertDir, "auth-service.key");
+    const srvCsr = path.join(tempCertDir, "auth.csr");
+    const srvExt = path.join(tempCertDir, "auth.ext");
+    const srvCert = path.join(tempCertDir, "auth.crt");
+
+    fs.writeFileSync(
+        srvExt,
+        "basicConstraints=CA:FALSE\nkeyUsage=critical,digitalSignature,keyEncipherment\nextendedKeyUsage=serverAuth\nsubjectAltName=DNS:auth-user-service\n",
+        "utf8"
+    );
+    execFileSync(openssl, ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", caKey, "-out", caCert, "-days", "2", "-subj", "/CN=CircleUp Auth Test CA"], { stdio: "ignore" });
+    execFileSync(openssl, ["req", "-newkey", "rsa:2048", "-nodes", "-keyout", srvKey, "-out", srvCsr, "-subj", "/CN=auth-user-service"], { stdio: "ignore" });
+    execFileSync(openssl, ["x509", "-req", "-in", srvCsr, "-CA", caCert, "-CAkey", caKey, "-CAcreateserial", "-out", srvCert, "-days", "2", "-sha256", "-extfile", srvExt], { stdio: "ignore" });
+    return tempCertDir;
+}
+
+const TEST_CERT_DIR = ensureTestCertDir();
+
+test.after(() => {
+    if (tempCertDir) {
+        fs.rmSync(tempCertDir, { recursive: true, force: true });
+    }
+});
+
 process.env.SUPABASE_URL ||= "https://example.supabase.co";
 process.env.SUPABASE_SERVICE_ROLE_KEY ||= "sb_secret_test_placeholder";
 process.env.SUPABASE_PUBLISHABLE_KEY ||= "sb_publishable_test_placeholder";
@@ -17,31 +62,32 @@ process.env.SUPABASE_PUBLISHABLE_KEY ||= "sb_publishable_test_placeholder";
 const {
     MAX_BATCH_SIZE,
     AppError
-} = await import(`${SERVICE_DIR}/src/utils/errors.js`);
+} = await import(`../src/utils/errors.js`);
 const {
     getUserProfile,
     getUsersByIds,
     getUserDetails,
     checkUserStatus
-} = await import(`${SERVICE_DIR}/src/services/auth.service.js`);
+} = await import(`../src/services/auth.service.js`);
 const {
     createAuthHandlers
-} = await import(`${SERVICE_DIR}/src/grpc/handlers/auth.handler.js`);
+} = await import(`../src/grpc/handlers/auth.handler.js`);
 const {
     createAuthGrpcServer,
     startGrpcServer,
     stopGrpcServer,
     validateGrpcServerConfig
-} = await import(`${SERVICE_DIR}/src/grpc/grpc.server.js`);
+} = await import(`../src/grpc/grpc.server.js`);
 const {
     withGroupServiceAuth,
     withMediaServiceAuth,
-    withMediaOrMessagingServiceAuth
-} = await import(`${SERVICE_DIR}/src/grpc/grpc.auth.js`);
+    withMediaOrMessagingServiceAuth,
+    withGroupMediaOrMessagingServiceAuth
+} = await import(`../src/grpc/grpc.auth.js`);
 const {
     stopUserLocationSharing,
     closeLocationClient
-} = await import(`${SERVICE_DIR}/src/grpc/client/location.client.js`);
+} = await import(`../src/grpc/client/location.client.js`);
 
 const VALID_UUID_1 = "11111111-1111-4111-8111-111111111111";
 const VALID_UUID_2 = "22222222-2222-4222-8222-222222222222";
@@ -209,8 +255,8 @@ test("Auth gRPC config rejects missing, non-hex64, or reused directional service
     const baseEnv = {
         GRPC_HOST: "127.0.0.1",
         GRPC_PORT: "50051",
-        GRPC_TLS_CERT_PATH: path.join(SERVICE_DIR, "certs/auth.crt"),
-        GRPC_TLS_KEY_PATH: path.join(SERVICE_DIR, "certs/auth-service.key"),
+        GRPC_TLS_CERT_PATH: path.join(TEST_CERT_DIR, "auth.crt"),
+        GRPC_TLS_KEY_PATH: path.join(TEST_CERT_DIR, "auth-service.key"),
         GROUP_TO_AUTH_GRPC_KEY: GROUP_KEY,
         MEDIA_TO_AUTH_GRPC_KEY: MEDIA_KEY,
         AUTH_SERVICE_SECRET: LOCATION_KEY,
@@ -218,9 +264,10 @@ test("Auth gRPC config rejects missing, non-hex64, or reused directional service
     };
 
     assert.doesNotThrow(() => validateGrpcServerConfig(baseEnv));
+    assert.throws(() => validateGrpcServerConfig({ ...baseEnv, EXPENSE_TO_AUTH_GRPC_KEY: GROUP_KEY }), /distinct/);
 
     assert.throws(
-        () => validateGrpcServerConfig({ ...baseEnv, GRPC_PORT: "0" }),
+        () => validateGrpcServerConfig({ ...baseEnv, NODE_ENV: "production", GRPC_PORT: "0" }),
         /Invalid GRPC_PORT/
     );
 
@@ -272,8 +319,8 @@ test("startGrpcServer fails closed when bindAsync fails (e.g. port already in us
     const env = {
         GRPC_HOST: "127.0.0.1",
         GRPC_PORT: "55099",
-        GRPC_TLS_CERT_PATH: path.join(SERVICE_DIR, "certs/auth.crt"),
-        GRPC_TLS_KEY_PATH: path.join(SERVICE_DIR, "certs/auth-service.key"),
+        GRPC_TLS_CERT_PATH: path.join(TEST_CERT_DIR, "auth.crt"),
+        GRPC_TLS_KEY_PATH: path.join(TEST_CERT_DIR, "auth-service.key"),
         GROUP_TO_AUTH_GRPC_KEY: GROUP_KEY,
         MEDIA_TO_AUTH_GRPC_KEY: MEDIA_KEY
     };
@@ -327,6 +374,8 @@ test("Location client rejects invalid or reused AUTH_SERVICE_SECRET against all 
 test("Group and Media RPC authorization is strictly isolated in both directions over TLS", async () => {
     const prevGroup = process.env.GROUP_TO_AUTH_GRPC_KEY;
     const prevMedia = process.env.MEDIA_TO_AUTH_GRPC_KEY;
+    const prevExpense = process.env.EXPENSE_TO_AUTH_GRPC_KEY;
+    process.env.EXPENSE_TO_AUTH_GRPC_KEY = "f".repeat(64);
     const prevMessaging = process.env.MESSAGING_TO_AUTH_GRPC_KEY;
     process.env.GROUP_TO_AUTH_GRPC_KEY = GROUP_KEY;
     process.env.MEDIA_TO_AUTH_GRPC_KEY = MEDIA_KEY;
@@ -352,7 +401,7 @@ test("Group and Media RPC authorization is strictly isolated in both directions 
         GetUserProfile: withGroupServiceAuth(handlers.getUserProfileHandler),
         GetUsersByIds: withGroupServiceAuth(handlers.getUsersByIdsHandler),
         GetUserDetails: withMediaOrMessagingServiceAuth(handlers.getUserDetailsHandler),
-        CheckUserStatus: withMediaOrMessagingServiceAuth(handlers.checkUserStatusHandler)
+        CheckUserStatus: withGroupMediaOrMessagingServiceAuth(handlers.checkUserStatusHandler)
     });
 
     const PROTO_PATH = path.join(SERVICE_DIR, "src/proto/auth.proto");
@@ -364,7 +413,7 @@ test("Group and Media RPC authorization is strictly isolated in both directions 
         oneofs: true
     });
     const AuthService = grpc.loadPackageDefinition(pkgDef).circleup.auth.v1.AuthService;
-    const caCert = fs.readFileSync(path.join(SERVICE_DIR, "certs/circleup-ca.pem"));
+    const caCert = fs.readFileSync(path.join(TEST_CERT_DIR, "circleup-ca.pem"));
 
     let client;
     try {
@@ -373,8 +422,8 @@ test("Group and Media RPC authorization is strictly isolated in both directions 
             env: {
                 GRPC_HOST: "127.0.0.1",
                 GRPC_PORT: "55100",
-                GRPC_TLS_CERT_PATH: path.join(SERVICE_DIR, "certs/auth.crt"),
-                GRPC_TLS_KEY_PATH: path.join(SERVICE_DIR, "certs/auth-service.key"),
+                GRPC_TLS_CERT_PATH: path.join(TEST_CERT_DIR, "auth.crt"),
+                GRPC_TLS_KEY_PATH: path.join(TEST_CERT_DIR, "auth-service.key"),
                 GROUP_TO_AUTH_GRPC_KEY: GROUP_KEY,
                 MEDIA_TO_AUTH_GRPC_KEY: MEDIA_KEY,
                 MESSAGING_TO_AUTH_GRPC_KEY: MESSAGING_KEY
@@ -407,12 +456,10 @@ test("Group and Media RPC authorization is strictly isolated in both directions 
 
         await assert.rejects(
             () => rpc("GetUserDetails", { user_id: VALID_UUID_1 }, "group-service", GROUP_KEY),
-            (e) => e.code === grpc.status.UNAUTHENTICATED
+            (e) => e.code === grpc.status.PERMISSION_DENIED
         );
-        await assert.rejects(
-            () => rpc("CheckUserStatus", { user_id: VALID_UUID_1 }, "group-service", GROUP_KEY),
-            (e) => e.code === grpc.status.UNAUTHENTICATED
-        );
+        // Match the production status wrapper. Group still cannot call GetUserDetails.
+        assert.equal((await rpc("CheckUserStatus", { user_id: VALID_UUID_1 }, "group-service", GROUP_KEY)).active, true);
 
         // Media allowed on Media RPCs, rejected on Group RPCs
         const details = await rpc("GetUserDetails", { user_id: VALID_UUID_1 }, "media-service", MEDIA_KEY);
@@ -424,11 +471,11 @@ test("Group and Media RPC authorization is strictly isolated in both directions 
 
         await assert.rejects(
             () => rpc("GetUserProfile", { user_id: VALID_UUID_1 }, "media-service", MEDIA_KEY),
-            (e) => e.code === grpc.status.UNAUTHENTICATED
+            (e) => e.code === grpc.status.PERMISSION_DENIED
         );
         await assert.rejects(
             () => rpc("GetUsersByIds", { user_ids: [VALID_UUID_1] }, "media-service", MEDIA_KEY),
-            (e) => e.code === grpc.status.UNAUTHENTICATED
+            (e) => e.code === grpc.status.PERMISSION_DENIED
         );
 
         // Location/Group-outbound keys rejected on all Auth RPCs
@@ -443,6 +490,10 @@ test("Group and Media RPC authorization is strictly isolated in both directions 
             );
         }
 
+        const expenseKey = process.env.EXPENSE_TO_AUTH_GRPC_KEY;
+        assert.equal((await rpc("CheckUserStatus", { user_id: VALID_UUID_1 }, "expense-service", expenseKey)).active, true);
+        await assert.rejects(rpc("GetUserDetails", { user_id: VALID_UUID_1 }, "expense-service", expenseKey),
+            { code: grpc.status.PERMISSION_DENIED });
         // Messaging allowed on GetUserDetails and CheckUserStatus ONLY, rejected on Group RPCs
         const msgDetails = await rpc("GetUserDetails", { user_id: VALID_UUID_1 }, "messaging-service", MESSAGING_KEY);
         assert.equal(msgDetails.user_id, VALID_UUID_1);
@@ -453,11 +504,11 @@ test("Group and Media RPC authorization is strictly isolated in both directions 
 
         await assert.rejects(
             () => rpc("GetUserProfile", { user_id: VALID_UUID_1 }, "messaging-service", MESSAGING_KEY),
-            (e) => e.code === grpc.status.UNAUTHENTICATED
+            (e) => e.code === grpc.status.PERMISSION_DENIED
         );
         await assert.rejects(
             () => rpc("GetUsersByIds", { user_ids: [VALID_UUID_1] }, "messaging-service", MESSAGING_KEY),
-            (e) => e.code === grpc.status.UNAUTHENTICATED
+            (e) => e.code === grpc.status.PERMISSION_DENIED
         );
         await assert.rejects(
             () => rpc("CheckUserStatus", { user_id: VALID_UUID_1 }, "messaging-service", MEDIA_KEY),
@@ -468,6 +519,8 @@ test("Group and Media RPC authorization is strictly isolated in both directions 
         await stopGrpcServer(server);
         process.env.GROUP_TO_AUTH_GRPC_KEY = prevGroup;
         process.env.MEDIA_TO_AUTH_GRPC_KEY = prevMedia;
+        if (prevExpense === undefined) delete process.env.EXPENSE_TO_AUTH_GRPC_KEY;
+        else process.env.EXPENSE_TO_AUTH_GRPC_KEY = prevExpense;
         process.env.MESSAGING_TO_AUTH_GRPC_KEY = prevMessaging;
     }
 });

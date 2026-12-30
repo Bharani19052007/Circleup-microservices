@@ -1,0 +1,81 @@
+# Scoped Compose file for CircleUp Expense Service (Phase 11.1.4 Gate 4).
+# Internal gRPC uses 50056 (50055 is already assigned to messaging-service).
+
+services:
+  expense-service:
+    build:
+      context: ./services/expense-service
+      dockerfile: Dockerfile
+    image: circleup-expense-service:phase122-payment
+    user: "1000:1000"
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:5006:5006"
+    env_file:
+      - path: ./services/expense-service/.env
+        required: false
+    environment:
+      NODE_ENV: production
+      PORT: "5006"
+      EXPENSE_GRPC_ENABLED: "true"
+      EXPENSE_ALLOW_SANDBOX_SETTLEMENTS: "false"
+      EXPENSE_SANDBOX_ALLOWED_GROUP_IDS: ""
+      EXPENSE_DB_SSL: "true"
+      EXPENSE_DB_CA_PATH: /app/certs/supabase-root-ca.crt
+      GRPC_HOST: "0.0.0.0"
+      GRPC_PORT: "50056"
+      AUTH_GRPC_HOST: auth-user-service
+      AUTH_GRPC_PORT: "50051"
+      AUTH_GRPC_CA_PATH: /app/certs/circleup-ca.pem
+      GROUP_GRPC_HOST: group-service
+      GROUP_GRPC_PORT: "50052"
+      GROUP_GRPC_CA_PATH: /app/certs/circleup-ca.pem
+      MEDIA_GRPC_HOST: media-service
+      MEDIA_GRPC_PORT: "50054"
+      MEDIA_GRPC_CA_PATH: /app/certs/circleup-ca.pem
+      GRPC_TLS_CERT_PATH: /app/expense-certs/expense.crt
+      GRPC_TLS_KEY_PATH: /app/expense-certs/expense.key
+    volumes:
+      - type: bind
+        source: ${CIRCLEUP_CERT_DIR:?Set CIRCLEUP_CERT_DIR to the shared CA directory}/circleup-ca.pem
+        target: /app/certs/circleup-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./services/expense-service/certs/supabase-root-ca.crt
+        target: /app/certs/supabase-root-ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${EXPENSE_TLS_DIR:?Set EXPENSE_TLS_DIR to the signed Expense TLS directory}
+        target: /app/expense-certs
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 25s
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:5006/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - circleup-network
+
+networks:
+  circleup-network:
+    external: true
+    name: circleup-network

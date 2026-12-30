@@ -184,7 +184,7 @@ export function createChatStore() {
       set((prev) => {
         const conversationsById = { ...prev.conversationsById };
         const groupIdToConversationId = { ...prev.groupIdToConversationId };
-        const maxSeqByChat = { ...prev.maxSeqByChat };
+        // Only loaded messages can advance the reconnect and read cursors.
 
         for (const raw of rawConversations) {
           const conv = normalizeConversationRecord(raw);
@@ -196,12 +196,9 @@ export function createChatStore() {
           if (conv.groupId) {
             groupIdToConversationId[conv.groupId] = conv.id;
           }
-          if (conv.lastMessageSeq > (maxSeqByChat[conv.id] ?? 0)) {
-            maxSeqByChat[conv.id] = conv.lastMessageSeq;
-          }
         }
 
-        return { conversationsById, groupIdToConversationId, maxSeqByChat };
+        return { conversationsById, groupIdToConversationId };
       }),
 
     upsertConversation: (rawConversation) =>
@@ -218,12 +215,7 @@ export function createChatStore() {
         const groupIdToConversationId = conv.groupId
           ? { ...prev.groupIdToConversationId, [conv.groupId]: conv.id }
           : prev.groupIdToConversationId;
-        const prevMax = prev.maxSeqByChat[conv.id] ?? 0;
-        const maxSeqByChat = conv.lastMessageSeq > prevMax
-          ? { ...prev.maxSeqByChat, [conv.id]: conv.lastMessageSeq }
-          : prev.maxSeqByChat;
-
-        return { conversationsById, groupIdToConversationId, maxSeqByChat };
+        return { conversationsById, groupIdToConversationId };
       }),
 
     applyConversationStatePatch: (conversationId, statePatch) =>

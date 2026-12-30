@@ -1,4 +1,8 @@
 import * as repository from "../repositories/groupSettings.repository.js";
+import { getGroupStorageUsage } from "../grpc/media.client.js";
+
+// Media enforces this cap including thumbnails, even without a Group quota.
+const mediaCap = 100 * 1024 * 1024;
 
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const validId = value => typeof value === "string" && uuid.test(value);
@@ -43,9 +47,36 @@ export function transferOwnership(groupId, actorId, body) {
     return run(() => repository.transferOwnership(groupId, actorId, body.new_owner_id));
 }
 
-export function getStorage(groupId, actorId) {
+export async function getStorage(groupId, actorId) {
     checkRequest(groupId, actorId);
-    return run(() => repository.getStorage(groupId, actorId));
+    const storage = await run(() => repository.getStorage(groupId, actorId));
+    return storageSummary(groupId, storage);
+}
+
+export async function storageSummary(groupId, storage, readUsage = getGroupStorageUsage) {
+    if (storage?.group_id !== groupId.toLowerCase()) {
+        throw new SettingsError(503, "Storage information unavailable");
+    }
+    let used = storage.used_bytes;
+    if (!storage.usage_available || used == null) {
+        try {
+            const usage = await readUsage(groupId, { maxAttempts: 1 });
+            if (usage.group_id !== storage.group_id) throw new Error("Group mismatch");
+            used = usage.total_bytes;
+        } catch {
+            throw new SettingsError(503, "Storage information unavailable");
+        }
+    }
+    const quota = storage.limit_bytes ?? mediaCap;
+    if (![used, quota].every(value => /^(0|[1-9]\d*)$/.test(String(value)) &&
+        ["number", "string"].includes(typeof value) && Number.isSafeInteger(Number(value)))) {
+        throw new SettingsError(503, "Storage information unavailable");
+    }
+    const limit = Math.min(Number(quota), mediaCap);
+    return {
+        ...storage, usage_available: true, used_bytes: Number(used), limit_bytes: limit,
+        available_bytes: Math.max(0, limit - Number(used)), over_limit: Number(used) > limit
+    };
 }
 
 export function setLimit(groupId, actorId, body) {

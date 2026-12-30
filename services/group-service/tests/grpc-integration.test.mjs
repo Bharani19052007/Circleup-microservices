@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -35,17 +35,18 @@ const KEYS = {
 
 Object.assign(process.env, KEYS);
 
-const { grpc, groupProto } = await import(`${SERVICE_DIR}/src/grpc/grpc.config.js`);
-const { createAuthenticateCall } = await import(`${SERVICE_DIR}/src/grpc/grpc.auth.js`);
+const toUrl = (p) => pathToFileURL(p).href;
+const { grpc, groupProto } = await import(toUrl(`${SERVICE_DIR}/src/grpc/grpc.config.js`));
+const { createAuthenticateCall } = await import(toUrl(`${SERVICE_DIR}/src/grpc/grpc.auth.js`));
 const {
     createGroupGrpcServer,
     validateGrpcServerConfig,
     startGrpcServer,
     stopGrpcServer
-} = await import(`${SERVICE_DIR}/src/grpc/grpc.server.js`);
-const authClient = await import(`${SERVICE_DIR}/src/grpc/auth.client.js`);
-const mediaClient = await import(`${SERVICE_DIR}/src/grpc/media.client.js`);
-const locationClient = await import(`${SERVICE_DIR}/src/grpc/location.client.js`);
+} = await import(toUrl(`${SERVICE_DIR}/src/grpc/grpc.server.js`));
+const authClient = await import(toUrl(`${SERVICE_DIR}/src/grpc/auth.client.js`));
+const mediaClient = await import(toUrl(`${SERVICE_DIR}/src/grpc/media.client.js`));
+const locationClient = await import(toUrl(`${SERVICE_DIR}/src/grpc/location.client.js`));
 
 let tmpDir;
 let caCertPath;
@@ -275,7 +276,7 @@ test("Group gRPC server enforces TLS, directional keys, per-service RPC allowlis
 });
 
 test("Group outgoing auth, media, and location TLS clients validate inputs, enforce TLS CA/SAN, retry transiently, and shut down cleanly", async () => {
-    const authDef = await import(`${SERVICE_DIR}/src/utils/grpcUtils.js`);
+    const authDef = await import(toUrl(`${SERVICE_DIR}/src/utils/grpcUtils.js`));
     const authObj = authDef.loadProtoFile(path.resolve(SERVICE_DIR, "../../proto/auth.proto"));
     const mediaObj = authDef.loadProtoFile(path.resolve(SERVICE_DIR, "../../proto/media.proto"));
     const locObj = authDef.loadProtoFile(path.resolve(SERVICE_DIR, "../../proto/location.proto"));

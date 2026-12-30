@@ -1,0 +1,27 @@
+-- Rollback ONLY for disposable/empty environments.
+BEGIN;
+DROP POLICY IF EXISTS payment_lifecycle_events_service ON payment_service.account_lifecycle_events;
+DROP POLICY IF EXISTS payment_lifecycle_state_service ON payment_service.account_lifecycle_state;
+DROP POLICY IF EXISTS payment_outbox_service_update ON payment_service.payment_event_outbox;
+DROP POLICY IF EXISTS payment_outbox_insert ON payment_service.payment_event_outbox;
+DROP POLICY IF EXISTS payment_outbox_select_insert ON payment_service.payment_event_outbox;
+DROP POLICY IF EXISTS payment_audit_logs_insert ON payment_service.payment_audit_logs;
+DROP POLICY IF EXISTS payment_audit_logs_select ON payment_service.payment_audit_logs;
+DROP POLICY IF EXISTS payment_refunds_scope ON payment_service.payment_refunds;
+DROP POLICY IF EXISTS payment_transactions_scope ON payment_service.payment_transactions;
+DROP POLICY IF EXISTS payment_webhook_events_service ON payment_service.payment_webhook_events;
+DROP POLICY IF EXISTS payment_attempts_scope ON payment_service.payment_attempts;
+DROP POLICY IF EXISTS payment_requests_scope ON payment_service.payment_requests;
+DROP TRIGGER IF EXISTS trg_payment_refunds_ceiling ON payment_service.payment_refunds;
+DROP TRIGGER IF EXISTS trg_payment_transactions_immutable ON payment_service.payment_transactions;
+DROP TRIGGER IF EXISTS trg_payment_audit_logs_immutable ON payment_service.payment_audit_logs;
+DROP FUNCTION IF EXISTS payment_service.verify_refund_ceiling();
+DROP FUNCTION IF EXISTS payment_service.guard_payment_transaction_immutability();
+DROP FUNCTION IF EXISTS payment_service.block_audit_log_mutation();
+DROP FUNCTION IF EXISTS payment_service.is_service_scope();
+DROP FUNCTION IF EXISTS payment_service.current_user_id();
+DROP FUNCTION IF EXISTS payment_service.current_group_id();
+DROP TABLE IF EXISTS payment_service.account_lifecycle_events;
+DROP TABLE IF EXISTS payment_service.account_lifecycle_state;
+DELETE FROM payment_service.schema_migrations WHERE version = '002_payment_rls_and_transactions';
+COMMIT;

@@ -1,17 +1,26 @@
 import { AlertCircle, Check, CheckCheck, Clock, Download, MapPin, RotateCcw, Trash2 } from "lucide-react";
 import { cn, formatMessageTime } from "../../../lib/utils";
+import { ExpenseChatCard } from "../../expenses/components/ExpenseChatCard";
+import { parseExpenseCardMessage } from "../../expenses/utils/splitMath";
+import { PaymentChatCard } from "../../payments/components/PaymentChatCard";
+import { parsePaymentCardMessage } from "../../payments/utils/paymentFormat";
 
 export function MessageBubble({
   message,
   isGroup = false,
+  groupId,
   onOpenMedia,
   onOpenLocation,
+  onOpenExpenses,
+  onOpenPayments,
   onRetry,
   onDiscard,
 }) {
   const isOwn = Boolean(message.isOwn);
   const isFailed = message.deliveryState === "failed";
   const isDeleted = Boolean(message.deletedAt);
+  const expenseCard = isGroup && groupId && !isDeleted ? parseExpenseCardMessage(message.text, groupId) : null;
+  const paymentCard = isGroup && groupId && !isDeleted ? parsePaymentCardMessage(message.text, groupId) : null;
 
   return (
     <div className={cn("flex w-full", isOwn ? "justify-end" : "justify-start")}>
@@ -77,15 +86,25 @@ export function MessageBubble({
           </button>
         )}
 
-        {message.text && (
-          <p
-            className={cn(
-              "whitespace-pre-wrap break-words text-[14px] leading-relaxed",
-              isDeleted && "italic text-[var(--cu-text-muted)]"
-            )}
-          >
-            {message.text}
-          </p>
+        {!isDeleted && !expenseCard && message.text?.trim().startsWith("[[CU_EXPENSE:") ? (
+          <span>Expense unavailable</span>
+        ) : expenseCard ? (
+          <ExpenseChatCard card={expenseCard} onOpenExpenses={onOpenExpenses} />
+        ) : !isDeleted && !paymentCard && message.text?.trim().startsWith("[[CU_PAYMENT:") ? (
+          <span>Payment unavailable</span>
+        ) : paymentCard ? (
+          <PaymentChatCard card={paymentCard} onOpenPayments={onOpenPayments} />
+        ) : (
+          message.text && (
+            <p
+              className={cn(
+                "whitespace-pre-wrap break-words text-[14px] leading-relaxed",
+                isDeleted && "italic text-[var(--cu-text-muted)]"
+              )}
+            >
+              {message.text}
+            </p>
+          )
         )}
 
         {isFailed && (

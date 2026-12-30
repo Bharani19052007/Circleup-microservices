@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
+  CreditCard,
   Search,
   Phone,
   Video,
   Info,
   Image as ImageIcon,
   MapPin,
+  ReceiptIndianRupee,
   X,
   Users,
   WifiOff,
@@ -15,7 +17,8 @@ import {
 import { Avatar } from "../../../components/Avatar";
 import { MessageBubble } from "./MessageBubble";
 import { MessageComposer } from "./MessageComposer";
-import { PlaceholderCallModal } from "../../../components/PlaceholderCallModal";
+import { LiveKitCallModal } from "../../../components/LiveKitCallModal";
+import { callService } from "../../../services/callService";
 import { formatDayLabel, cn } from "../../../lib/utils";
 
 export function ChatWindow({
@@ -39,12 +42,39 @@ export function ChatWindow({
   onUploadImage,
   onOpenShareLocation,
   onOpenDropPin,
+  onOpenAddExpense,
+  onOpenPaymentModal,
   onOpenMediaPreview,
 }) {
   const [searchOpen, setSearchOpen] = useState(false);
   const [inChatQuery, setInChatQuery] = useState("");
-  const [callModal, setCallModal] = useState(null); // null | "audio" | "video"
+  const [callModal, setCallModal] = useState(null); // null | "voice" | "video"
+  const [activeCallState, setActiveCallState] = useState({ groupId: null, session: null });
   const endRef = useRef(null);
+
+  const isGroup = chat.kind === "group";
+  const groupId = isGroup ? chat.groupId || chat.id : null;
+  const activeCall = isGroup && activeCallState.groupId === groupId ? activeCallState.session : null;
+
+  useEffect(() => {
+    if (!isGroup || !groupId) return undefined;
+    let cancelled = false;
+    const poll = () => {
+      callService.getActiveCall(groupId)
+        .then((session) => {
+          if (!cancelled) setActiveCallState({ groupId, session });
+        })
+        .catch(() => {
+          // Silently ignore when calling is disabled (404/network)
+        });
+    };
+    poll();
+    const timer = setInterval(poll, 20_000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [isGroup, groupId]);
 
   const visibleMessages = useMemo(() => {
     const q = inChatQuery.trim().toLowerCase();
@@ -76,7 +106,6 @@ export function ChatWindow({
     return items;
   }, [visibleMessages]);
 
-  const isGroup = chat.kind === "group";
   const typingText = typingUsers.length > 0
     ? (isGroup ? `${typingUsers.length} typing...` : "typing...")
     : "";
@@ -130,19 +159,25 @@ export function ChatWindow({
         <div className="flex items-center gap-1">
           <button
             type="button"
-            onClick={() => setCallModal("audio")}
-            title="Voice call (placeholder)"
+            onClick={() => setCallModal(activeCall?.call_type || "voice")}
+            title={activeCall ? "Join active voice call" : "Start voice call"}
             aria-label="Voice call"
-            className="hidden h-9 w-9 items-center justify-center rounded-xl text-[var(--cu-text-muted)] transition hover:bg-[var(--cu-surface-hover)] sm:flex cursor-pointer"
+            className={cn(
+              "flex h-9 w-9 items-center justify-center rounded-xl transition hover:bg-[var(--cu-surface-hover)] cursor-pointer",
+              activeCall?.call_type === "voice" ? "text-[var(--cu-accent)]" : "text-[var(--cu-text-muted)]"
+            )}
           >
             <Phone className="h-[18px] w-[18px]" />
           </button>
           <button
             type="button"
             onClick={() => setCallModal("video")}
-            title="Video call (placeholder)"
+            title={activeCall?.call_type === "video" ? "Join active video call" : "Start video call"}
             aria-label="Video call"
-            className="hidden h-9 w-9 items-center justify-center rounded-xl text-[var(--cu-text-muted)] transition hover:bg-[var(--cu-surface-hover)] sm:flex cursor-pointer"
+            className={cn(
+              "flex h-9 w-9 items-center justify-center rounded-xl transition hover:bg-[var(--cu-surface-hover)] cursor-pointer",
+              activeCall?.call_type === "video" ? "text-[var(--cu-accent)]" : "text-[var(--cu-text-muted)]"
+            )}
           >
             <Video className="h-[18px] w-[18px]" />
           </button>
@@ -197,6 +232,34 @@ export function ChatWindow({
               </button>
               <button
                 type="button"
+                onClick={() => onToggleDrawerTab("expenses")}
+                title="Group expenses & balances"
+                aria-label="Group expenses and balances"
+                className={cn(
+                  "flex h-9 w-9 items-center justify-center rounded-xl transition cursor-pointer",
+                  drawerTab === "expenses"
+                    ? "bg-[var(--cu-accent-soft)] text-[var(--cu-accent)]"
+                    : "text-[var(--cu-text-muted)] hover:bg-[var(--cu-surface-hover)]"
+                )}
+              >
+                <ReceiptIndianRupee className="h-[18px] w-[18px]" />
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleDrawerTab("payments")}
+                title="Group sandbox payments"
+                aria-label="Group sandbox payments"
+                className={cn(
+                  "flex h-9 w-9 items-center justify-center rounded-xl transition cursor-pointer",
+                  drawerTab === "payments"
+                    ? "bg-[var(--cu-accent-soft)] text-[var(--cu-accent)]"
+                    : "text-[var(--cu-text-muted)] hover:bg-[var(--cu-surface-hover)]"
+                )}
+              >
+                <CreditCard className="h-[18px] w-[18px]" />
+              </button>
+              <button
+                type="button"
                 onClick={() => onToggleDrawerTab("info")}
                 title="Group info & members"
                 aria-label="Group info and members"
@@ -235,6 +298,22 @@ export function ChatWindow({
             className="rounded p-1 text-[var(--cu-text-subtle)] hover:text-[var(--cu-text)]"
           >
             <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Active group call banner */}
+      {isGroup && activeCall && !callModal && (
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--cu-border)] bg-[var(--cu-accent-soft)] px-4 py-2 text-xs">
+          <span className="font-medium text-[var(--cu-text)]">
+            Active {activeCall.call_type === "video" ? "video" : "voice"} call in {chat.name}
+          </span>
+          <button
+            type="button"
+            onClick={() => setCallModal(activeCall.call_type || "voice")}
+            className="rounded-lg bg-[var(--cu-accent)] px-3 py-1 font-semibold text-white cursor-pointer"
+          >
+            Join Call
           </button>
         </div>
       )}
@@ -300,11 +379,14 @@ export function ChatWindow({
                 </div>
               ) : (
                 <MessageBubble
+                  groupId={groupId}
                   key={item.id}
                   message={item.message}
                   isGroup={isGroup}
                   onOpenMedia={onOpenMediaPreview}
                   onOpenLocation={() => onToggleDrawerTab("location")}
+                  onOpenExpenses={() => onToggleDrawerTab("expenses")}
+                  onOpenPayments={() => onToggleDrawerTab("payments")}
                   onRetry={(clientMsgId) => onRetryMessage?.(clientMsgId)}
                   onDiscard={(clientMsgId) => onDiscardMessage?.(clientMsgId)}
                 />
@@ -322,14 +404,21 @@ export function ChatWindow({
         onUploadImage={onUploadImage}
         onOpenShareLocation={onOpenShareLocation}
         onOpenDropPin={onOpenDropPin}
+        onOpenAddExpense={onOpenAddExpense}
+        onOpenPaymentModal={onOpenPaymentModal}
         onTypingStart={onTypingStart}
         onTypingStop={onTypingStop}
       />
 
-      <PlaceholderCallModal
+      <LiveKitCallModal
+        key={`${groupId || "direct"}:${callModal || "closed"}`}
         open={Boolean(callModal)}
-        mode={callModal || "audio"}
+        mode={callModal || "voice"}
+        groupId={groupId}
         chatName={chat.name}
+        isGroup={isGroup}
+        initialActiveCall={activeCall}
+        onCallStateChanged={(next) => setActiveCallState({ groupId, session: next })}
         onClose={() => setCallModal(null)}
       />
     </div>

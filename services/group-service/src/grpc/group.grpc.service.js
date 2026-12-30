@@ -78,7 +78,8 @@ export async function checkMembership(
 
     return {
         is_member: Boolean(membership),
-        role: membership?.role ?? ""
+        role: membership?.role ?? "",
+        ...(typeof membership?.id === "string" && membership.id ? { membership_id: membership.id } : {})
     };
 }
 
@@ -266,4 +267,22 @@ export async function getGroupRules(groupId, userId) {
         result[field] = value;
     }
     return result;
+}
+
+export async function checkGroupMemberships(groupId, actor, ids, repository = groupGrpcRepository) {
+    validateUUID(groupId, "group ID");
+    validateUUID(actor, "user ID");
+    if (!Array.isArray(ids) || !ids.length || ids.length > 100) {
+        throw createGrpcError("Expected 1-100 members", grpc.status.INVALID_ARGUMENT);
+    }
+    if (!await repository.findGroupMembership(groupId, actor)) {
+        throw createGrpcError("Membership required", grpc.status.PERMISSION_DENIED);
+    }
+    for (const id of ids) validateUUID(id, "member ID");
+    const unique = [...new Set(ids.map(id => id.toLowerCase()))];
+    const rows = await repository.findGroupMembershipsByIds(groupId, unique);
+    const members = new Map(rows.map(row => [row.user_id, row.role]));
+    return { results: unique.map(user_id => ({
+        user_id, is_member: members.has(user_id), role: members.get(user_id) ?? ""
+    })) };
 }

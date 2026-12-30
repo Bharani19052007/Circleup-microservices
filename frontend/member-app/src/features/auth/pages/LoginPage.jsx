@@ -5,6 +5,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { Eye, EyeOff, Loader2, LogIn } from "lucide-react";
 import { AuthLayout } from "../../../layouts/AuthLayout";
 import { Button } from "../../../components/Button";
+import { ContinueWithGoogleButton } from "../components/ContinueWithGoogleButton";
 import { loginSchema } from "../../../lib/validators";
 import { authService } from "../../../services/authService";
 import { useAuthStore } from "../../../store/authStore";
@@ -118,6 +119,14 @@ export function LoginPage() {
           {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <LogIn className="h-4 w-4" />}
           {isSubmitting ? "Signing in..." : "Sign in"}
         </Button>
+
+        <div className="flex items-center gap-3 py-1">
+          <span className="h-px flex-1 bg-[var(--cu-border)]" />
+          <span className="text-xs font-medium text-[var(--cu-text-subtle)]">or continue with</span>
+          <span className="h-px flex-1 bg-[var(--cu-border)]" />
+        </div>
+
+        <ContinueWithGoogleButton nextPath={location.state?.from || "/app"} onError={setServerError} />
 
         <p className="pt-2 text-center text-sm text-[var(--cu-text-muted)]">
           New to CircleUp?{" "}

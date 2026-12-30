@@ -1,8 +1,10 @@
+import { rootCertificates } from "node:tls";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import grpc from "@grpc/grpc-js";
 import protoLoader from "@grpc/proto-loader";
 
@@ -25,7 +27,7 @@ const {
     resolveRetryConfig,
     MAX_RETRY_ATTEMPTS,
     MAX_RETRY_DELAY_MS
-} = await import(`${SERVICE_DIR}/src/grpc/client/group.client.js`);
+} = await import(pathToFileURL(`${SERVICE_DIR}/src/grpc/client/group.client.js`).href);
 
 const VALID_GROUP_ID = "11111111-1111-4111-8111-111111111111";
 const VALID_USER_ID = "22222222-2222-4222-8222-222222222222";
@@ -46,9 +48,11 @@ const pkgDef = protoLoader.loadSync(GROUP_PROTO_PATH, {
 const GroupService = pkgDef;
 const groupPkg = grpc.loadPackageDefinition(GroupService).circleup.group.v1;
 
-const CA_CERT = fs.readFileSync(path.join(SERVICE_DIR, "certs/circleup-ca.pem"));
-const SERVER_CERT = fs.readFileSync(path.join(SERVICE_DIR, "certs/auth.crt"));
-const SERVER_KEY = fs.readFileSync(path.join(SERVICE_DIR, "certs/auth-service.key"));
+const TEST_CERT_DIR = process.env.AUTH_TEST_CERT_DIR || path.join(SERVICE_DIR, "certs");
+const TEST_CA_PATH = path.join(TEST_CERT_DIR, "circleup-ca.pem");
+const CA_CERT = fs.readFileSync(TEST_CA_PATH);
+const SERVER_CERT = fs.readFileSync(path.join(TEST_CERT_DIR, "auth.crt"));
+const SERVER_KEY = fs.readFileSync(path.join(TEST_CERT_DIR, "auth-service.key"));
 
 const startMockGroupServer = (handlerMap) =>
     new Promise((resolve, reject) => {
@@ -95,7 +99,7 @@ test("Group client rejects missing/invalid config, non-hex64 keys, key reuse, an
         process.env.NODE_ENV = "test";
         process.env.GROUP_SERVICE_HOST = "group-service";
         process.env.GROUP_SERVICE_PORT = "50052";
-        process.env.GROUP_SERVICE_CA_PATH = "./certs/circleup-ca.pem";
+        process.env.GROUP_SERVICE_CA_PATH = TEST_CA_PATH;
         process.env.GROUP_TO_AUTH_GRPC_KEY = GROUP_TO_AUTH_KEY;
         process.env.MEDIA_TO_AUTH_GRPC_KEY = MEDIA_TO_AUTH_KEY;
         process.env.AUTH_SERVICE_SECRET = LOCATION_KEY;
@@ -123,7 +127,7 @@ test("Group client rejects missing/invalid config, non-hex64 keys, key reuse, an
             () => checkGroupExists(VALID_GROUP_ID),
             (e) => e.statusCode === 500 && e.code === "GROUP_CONFIG_ERROR"
         );
-        process.env.GROUP_SERVICE_CA_PATH = "./certs/circleup-ca.pem";
+        process.env.GROUP_SERVICE_CA_PATH = TEST_CA_PATH;
 
         // Production rejects TLS override
         process.env.NODE_ENV = "production";
@@ -161,7 +165,7 @@ test("Group client rejects invalid UUIDs, empty permission/feature, and missing 
         process.env.NODE_ENV = "test";
         process.env.GROUP_SERVICE_HOST = "127.0.0.1";
         process.env.GROUP_SERVICE_PORT = "59998";
-        process.env.GROUP_SERVICE_CA_PATH = "./certs/circleup-ca.pem";
+        process.env.GROUP_SERVICE_CA_PATH = TEST_CA_PATH;
         process.env.AUTH_TO_GROUP_GRPC_KEY = AUTH_TO_GROUP_KEY;
 
         await assert.rejects(
@@ -272,7 +276,7 @@ test("Group client verifies TLS CA, forwards normalized Bearer JWT, and validate
         process.env.NODE_ENV = "test";
         process.env.GROUP_SERVICE_HOST = "127.0.0.1";
         process.env.GROUP_SERVICE_PORT = String(port);
-        process.env.GROUP_SERVICE_CA_PATH = "./certs/circleup-ca.pem";
+        process.env.GROUP_SERVICE_CA_PATH = TEST_CA_PATH;
         process.env.GROUP_SERVICE_TLS_SERVER_NAME = "auth-user-service";
         process.env.AUTH_TO_GROUP_GRPC_KEY = AUTH_TO_GROUP_KEY;
         delete process.env.GROUP_TO_AUTH_GRPC_KEY;
@@ -355,9 +359,9 @@ test("Group client rejects wrong CA, bad service key (no retry), handles deadlin
         }
     });
 
-    // Leaf cert (not CA) used as trusted CA fails CA verification
-    const tmpCaPath = path.join("/tmp", `untrusted-ca-${Date.now()}.pem`);
-    fs.writeFileSync(tmpCaPath, SERVER_CERT);
+    // An unrelated public root must reject the local certificate
+    const tmpCaPath = path.join(os.tmpdir(), `untrusted-ca-${Date.now()}.pem`);
+    fs.writeFileSync(tmpCaPath, rootCertificates[0]);
 
     try {
         process.env.NODE_ENV = "test";
@@ -378,7 +382,7 @@ test("Group client rejects wrong CA, bad service key (no retry), handles deadlin
         );
 
         // Switch to valid CircleUp Root CA
-        process.env.GROUP_SERVICE_CA_PATH = "./certs/circleup-ca.pem";
+        process.env.GROUP_SERVICE_CA_PATH = TEST_CA_PATH;
         closeGroupClient();
 
         // 2. Incorrect service key -> 401 GROUP_AUTHENTICATION_FAILED, NOT retried, sanitized
@@ -474,14 +478,14 @@ test("Group client retries on DEADLINE_EXCEEDED, rejects corrupted CA PEM, and m
         }
     });
 
-    const badPemPath = path.join("/tmp", `corrupt-ca-${Date.now()}.pem`);
+    const badPemPath = path.join(os.tmpdir(), `corrupt-ca-${Date.now()}.pem`);
     fs.writeFileSync(badPemPath, "NOT A VALID PEM CERT");
 
     try {
         process.env.NODE_ENV = "test";
         process.env.GROUP_SERVICE_HOST = "127.0.0.1";
         process.env.GROUP_SERVICE_PORT = String(port1);
-        process.env.GROUP_SERVICE_CA_PATH = "./certs/circleup-ca.pem";
+        process.env.GROUP_SERVICE_CA_PATH = TEST_CA_PATH;
         process.env.GROUP_SERVICE_TLS_SERVER_NAME = "auth-user-service";
         process.env.AUTH_TO_GROUP_GRPC_KEY = AUTH_TO_GROUP_KEY;
         delete process.env.GROUP_TO_AUTH_GRPC_KEY;
@@ -511,7 +515,7 @@ test("Group client retries on DEADLINE_EXCEEDED, rejects corrupted CA PEM, and m
             () => checkGroupExists(VALID_GROUP_ID),
             (e) => e.statusCode === 500 && e.code === "GROUP_CONFIG_ERROR"
         );
-        process.env.GROUP_SERVICE_CA_PATH = "./certs/circleup-ca.pem";
+        process.env.GROUP_SERVICE_CA_PATH = TEST_CA_PATH;
         const resRecovered = await checkGroupExists(VALID_GROUP_ID);
         assert.deepEqual(resRecovered, { exists: false });
         assert.equal(srv2Calls, 2);

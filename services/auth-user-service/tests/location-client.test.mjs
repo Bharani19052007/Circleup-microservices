@@ -1,8 +1,10 @@
+import { rootCertificates } from "node:tls";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import grpc from "@grpc/grpc-js";
 import protoLoader from "@grpc/proto-loader";
 
@@ -20,7 +22,7 @@ const {
     resolveRetryConfig,
     MAX_RETRY_ATTEMPTS,
     MAX_RETRY_DELAY_MS
-} = await import(`${SERVICE_DIR}/src/grpc/client/location.client.js`);
+} = await import(pathToFileURL(`${SERVICE_DIR}/src/grpc/client/location.client.js`).href);
 
 const VALID_USER_ID = "11111111-1111-4111-8111-111111111111";
 const AUTH_SECRET = "c".repeat(64);
@@ -38,8 +40,10 @@ const pkgDef = protoLoader.loadSync(LOC_PROTO_PATH, {
 });
 const locPkg = grpc.loadPackageDefinition(pkgDef).circleup.location.v1;
 
-const SERVER_CERT = fs.readFileSync(path.join(SERVICE_DIR, "certs/auth.crt"));
-const SERVER_KEY = fs.readFileSync(path.join(SERVICE_DIR, "certs/auth-service.key"));
+const TEST_CERT_DIR = process.env.AUTH_TEST_CERT_DIR || path.join(SERVICE_DIR, "certs");
+const TEST_CA_PATH = path.join(TEST_CERT_DIR, "circleup-ca.pem");
+const SERVER_CERT = fs.readFileSync(path.join(TEST_CERT_DIR, "auth.crt"));
+const SERVER_KEY = fs.readFileSync(path.join(TEST_CERT_DIR, "auth-service.key"));
 
 const startMockLocationServer = (handler) =>
     new Promise((resolve, reject) => {
@@ -134,7 +138,7 @@ test("Location client hard-caps attempts at 3, retries only UNAVAILABLE/DEADLINE
         process.env.NODE_ENV = "test";
         process.env.LOCATION_SERVICE_HOST = "127.0.0.1";
         process.env.LOCATION_SERVICE_PORT = String(port);
-        process.env.LOCATION_SERVICE_CA_PATH = "./certs/circleup-ca.pem";
+        process.env.LOCATION_SERVICE_CA_PATH = TEST_CA_PATH;
         process.env.LOCATION_SERVICE_TLS_SERVER_NAME = "auth-user-service";
         process.env.AUTH_SERVICE_SECRET = AUTH_SECRET;
         process.env.GROUP_TO_AUTH_GRPC_KEY = GROUP_TO_AUTH_KEY;
@@ -208,16 +212,16 @@ test("Location client verifies TLS CA, rejects corrupted CA PEM, resets cache on
         cb(null, { success: true, message: "srv2", stopped_count: 0 });
     });
 
-    const badPemPath = path.join("/tmp", `corrupt-loc-ca-${Date.now()}.pem`);
-    const wrongCaPath = path.join("/tmp", `wrong-loc-ca-${Date.now()}.pem`);
+    const badPemPath = path.join(os.tmpdir(), `corrupt-loc-ca-${Date.now()}.pem`);
+    const wrongCaPath = path.join(os.tmpdir(), `wrong-loc-ca-${Date.now()}.pem`);
     fs.writeFileSync(badPemPath, "CORRUPT CA DATA");
-    fs.writeFileSync(wrongCaPath, SERVER_CERT);
+    fs.writeFileSync(wrongCaPath, rootCertificates[0]);
 
     try {
         process.env.NODE_ENV = "test";
         process.env.LOCATION_SERVICE_HOST = "127.0.0.1";
         process.env.LOCATION_SERVICE_PORT = String(port1);
-        process.env.LOCATION_SERVICE_CA_PATH = "./certs/circleup-ca.pem";
+        process.env.LOCATION_SERVICE_CA_PATH = TEST_CA_PATH;
         process.env.LOCATION_SERVICE_TLS_SERVER_NAME = "auth-user-service";
         process.env.AUTH_SERVICE_SECRET = AUTH_SECRET;
         delete process.env.GROUP_TO_AUTH_GRPC_KEY;
@@ -260,7 +264,7 @@ test("Location client verifies TLS CA, rejects corrupted CA PEM, resets cache on
             (e) => e.statusCode === 500 && e.code === "LOCATION_CONFIG_ERROR"
         );
 
-        process.env.LOCATION_SERVICE_CA_PATH = "./certs/circleup-ca.pem";
+        process.env.LOCATION_SERVICE_CA_PATH = TEST_CA_PATH;
         const r4 = await stopUserLocationSharing(VALID_USER_ID, "ACCOUNT_DELETION");
         assert.equal(r4.message, "srv2");
         assert.equal(srv2Calls, 2);

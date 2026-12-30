@@ -14,7 +14,8 @@ export const createPin = async (req, res, next) => {
             groupId,
             latitude,
             longitude,
-            label
+            label,
+            { membershipId: req.membershipId }
         )
 
         res.status(201).json({

@@ -1,0 +1,168 @@
+name: circleup-livekit
+
+services:
+  livekit-redis:
+    image: redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    env_file:
+      - ./.env.livekit-redis
+    command:
+      - sh
+      - -c
+      - |
+        if [ -z "$$LIVEKIT_REDIS_PASSWORD" ]; then
+          echo "LIVEKIT_REDIS_PASSWORD is required" >&2
+          exit 1
+        fi
+        exec redis-server \
+          --requirepass "$$LIVEKIT_REDIS_PASSWORD" \
+          --appendonly yes \
+          --appendfsync always \
+          --save "" \
+          --maxmemory 192mb \
+          --maxmemory-policy noeviction \
+          --protected-mode yes
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - CHOWN
+      - DAC_OVERRIDE
+    volumes:
+      - livekit-redis-data:/data
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$LIVEKIT_REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - circleup-network
+
+  livekit:
+    image: livekit/livekit-server:v1.14.1
+    command: ["--config", "/etc/livekit.yaml"]
+    restart: unless-stopped
+    init: true
+    depends_on:
+      livekit-redis:
+        condition: service_healthy
+    env_file:
+      - ./.env.livekit
+      - ./.env.livekit-redis
+    volumes:
+      - type: bind
+        source: ./livekit/livekit.yaml
+        target: /etc/livekit.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "127.0.0.1:17880:7880"
+      - "127.0.0.1:17881:17881/tcp"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "1.00"
+          memory: 512M
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:7880/"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 10s
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - circleup-network
+
+  livekit-wss:
+    image: node:22-bookworm-slim
+    command: ["node", "/app/wss-proxy.mjs"]
+    restart: unless-stopped
+    init: true
+    depends_on:
+      livekit:
+        condition: service_healthy
+    environment:
+      WSS_LISTEN_HOST: "0.0.0.0"
+      WSS_LISTEN_PORT: "17443"
+      LIVEKIT_UPSTREAM_HOST: livekit
+      LIVEKIT_UPSTREAM_PORT: "7880"
+      WSS_CERT_PATH: /app/certs/livekit-wss.crt
+      WSS_KEY_PATH: /app/certs/livekit-wss.key
+      WSS_CA_PATH: /app/certs/livekit-wss-ca.pem
+    volumes:
+      - type: bind
+        source: ./livekit/wss-proxy.mjs
+        target: /app/wss-proxy.mjs
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LOCALAPPDATA:?Windows profile required}/CircleUp/livekit-wss-tls
+        target: /app/certs
+        read_only: true
+        bind:
+          create_host_path: false
+    ports:
+      - "127.0.0.1:17443:17443"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 128M
+    healthcheck:
+      test: ["CMD", "node", "-e", "const fs=require('fs'),https=require('https');const req=https.get({host:'localhost',port:17443,path:'/',ca:fs.readFileSync('/app/certs/livekit-wss-ca.pem'),servername:'localhost'},r=>{r.resume();process.exit(r.statusCode===200?0:1)});req.on('error',()=>process.exit(1));req.setTimeout(3000,()=>{req.destroy();process.exit(1)})"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - circleup-network
+
+volumes:
+  livekit-redis-data:
+    name: circleup-livekit-redis-data
+
+networks:
+  circleup-network:
+    external: true
+    name: circleup-network

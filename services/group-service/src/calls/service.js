@@ -22,7 +22,11 @@ const defaultClock = {
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms))
 };
 
-export function createCalls({ store, rooms, statusOf, config, clock = defaultClock }) {
+export function createCalls({ store, rooms, statusOf, config, clock = defaultClock, lifecycle = null }) {
+    const allowedGroups = config?.allowedGroupIds instanceof Set
+        ? config.allowedGroupIds
+        : null;
+    let lifecycleRef = lifecycle;
     const nowSec = () => Math.floor(clock.now() / 1000);
     const minValidNbf = new Map();
     const pendingRevocations = new Map();
@@ -62,7 +66,10 @@ export function createCalls({ store, rooms, statusOf, config, clock = defaultClo
     const generation = (id, membership) => createHmac("sha256", config.secret)
         .update(id + ":" + membership).digest("base64url");
 
-    async function authorize(group, user, type) {
+    async function authorize(group, user, type, { skipAllowlist = false } = {}) {
+        if (!skipAllowlist && allowedGroups && !allowedGroups.has(group)) {
+            deny(403, "Calling disabled");
+        }
         let account;
         try { account = await statusOf(user); }
         catch { deny(503, "Account verification unavailable"); }
@@ -209,7 +216,7 @@ export function createCalls({ store, rooms, statusOf, config, clock = defaultClo
             const matches = entry && participant.metadata === generation(call.id, entry.membership_id);
             if (matches && !entry.revoked) {
                 try {
-                    const member = await authorize(call.group_id, entry.user_id);
+                    const member = await authorize(call.group_id, entry.user_id, undefined, { skipAllowlist: true });
                     valid = member.id === entry.membership_id;
                 } catch {
                     // Fail closed even on account verification outages.
@@ -264,7 +271,7 @@ export function createCalls({ store, rooms, statusOf, config, clock = defaultClo
             // Disconnected unrevoked rows may still hold unexpired/refreshed tokens.
             let valid = false;
             try {
-                const member = await authorize(call.group_id, row.user_id);
+                const member = await authorize(call.group_id, row.user_id, undefined, { skipAllowlist: true });
                 valid = member.id === row.membership_id;
             } catch {
                 // Fail closed on account verification outage or unauthorized state.
@@ -290,7 +297,30 @@ export function createCalls({ store, rooms, statusOf, config, clock = defaultClo
         await sync(call, current);
     }
 
+    async function evictUserCalls(userId) {
+        const pending = await store.pending();
+        let deferred = false;
+        for (const call of pending) {
+            if (!call?.id || !call?.room_name) continue;
+            const admitted = await store.participants(call.id);
+            const entry = admitted.find(row => row.user_id === userId);
+            if (!entry) continue;
+            try {
+                // Kick/revoke with +1s cutoff even if already absent or group removed from allowlist.
+                await evict(call.room_name, userId, call.id, entry.membership_id, entry.authorized_at);
+                await store.revoke(call.id, userId, entry.authorized_at);
+            } catch {
+                deferred = true;
+            }
+        }
+        if (deferred) deny(503, "Participant eviction deferred");
+    }
+
     async function sweep() {
+        if (lifecycleRef?.drainPendingLifecycleEvents) {
+            try { await lifecycleRef.drainPendingLifecycleEvents(); }
+            catch { console.warn("Lifecycle drain deferred"); }
+        }
         const pending = await store.pending();
         const live = await rooms.listRooms();
         const names = new Set(pending.map(c => c.room_name));
@@ -314,7 +344,12 @@ export function createCalls({ store, rooms, statusOf, config, clock = defaultClo
         return result;
     }
     return {
-        start, request, event: payload => enqueue(() => event(payload)),
-        sweep: async () => enqueue(sweep), drain: () => tail
+        start,
+        request,
+        evictUserCalls: userId => enqueue(() => evictUserCalls(userId)),
+        setLifecycle(next) { lifecycleRef = next ?? null; },
+        event: payload => enqueue(() => event(payload)),
+        sweep: async () => enqueue(sweep),
+        drain: () => tail
     };
 }

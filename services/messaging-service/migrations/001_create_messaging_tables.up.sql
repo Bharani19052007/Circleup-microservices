@@ -155,7 +155,13 @@ BEGIN
     END IF;
     IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
         EXECUTE 'GRANT USAGE ON SCHEMA messaging_service TO service_role';
-        EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA messaging_service TO service_role';
+        EXECUTE 'GRANT SELECT, INSERT, UPDATE, DELETE ON
+            messaging_service.conversations, messaging_service.conversation_participants,
+            messaging_service.messages, messaging_service.message_receipts,
+            messaging_service.user_conversation_state TO service_role';
+        IF to_regclass('messaging_service.schema_migrations') IS NOT NULL THEN
+            EXECUTE 'REVOKE ALL ON messaging_service.schema_migrations FROM service_role';
+        END IF;
     END IF;
 END
 $$;

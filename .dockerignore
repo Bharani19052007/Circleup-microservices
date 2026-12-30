@@ -1,0 +1,36 @@
+# Root-context Docker ignore protection (used by services/group-service/Dockerfile and any root build)
+# Prevents env files, private keys, TLS certificates, backups, and local secrets from entering Docker contexts.
+.git
+.github
+**/node_modules
+**/coverage
+**/tests
+.env
+.env.*
+**/.env
+**/.env.*
+!**/.env.example
+certs/
+**/certs/
+*.key
+**/*.key
+*.pem
+**/*.pem
+*.crt
+**/*.crt
+*.csr
+**/*.csr
+*.pfx
+**/*.pfx
+*.p12
+**/*.p12
+*.srl
+**/*.srl
+*.dump
+**/*.dump
+*.bak
+**/*.bak
+*.log
+**/*.log
+docs/
+frontend/

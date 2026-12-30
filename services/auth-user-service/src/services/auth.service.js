@@ -1,6 +1,7 @@
 import supabase, { supabaseAuth } from "../config/supabase.js";
 import { createClient } from "@supabase/supabase-js";
 import { stopUserLocationSharing } from "../grpc/client/location.client.js";
+import { checkUserHasPendingPayments } from "../grpc/client/payment.client.js";
 import {
     AppError,
     MAX_BATCH_SIZE,
@@ -518,6 +519,23 @@ const deleteAccount = async (userId, deps = {}) => {
     );
 
     await assertNotLastActiveAdmin(dbClient, targetUserId, profile);
+
+    const enforcePendingPayments = Boolean(
+        deps.checkPendingPayments ||
+        process.env.AUTH_LIFECYCLE_PAYMENT_ENABLED?.trim().toLowerCase() === "true" ||
+        process.env.AUTH_ENFORCE_PENDING_PAYMENTS_ON_DELETE?.trim().toLowerCase() === "true"
+    );
+    if (enforcePendingPayments) {
+        const checkPending = deps.checkPendingPayments ?? checkUserHasPendingPayments;
+        const pendingStatus = await checkPending(targetUserId, null, { requestId: deps.requestId });
+        if (pendingStatus?.hasPending) {
+            throw new AppError(
+                409,
+                "PENDING_PAYMENTS_EXIST",
+                "Cannot delete account while pending payment requests or refunds remain"
+            );
+        }
+    }
 
     const locationCleanup = deps.requestId
         ? await stopLocationSharing(targetUserId, "ACCOUNT_DELETION", { requestId: deps.requestId })

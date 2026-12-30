@@ -8,9 +8,11 @@ export const SERVICE_URLS = {
   media: import.meta.env?.VITE_MEDIA_API_URL || "http://localhost:5004/api/media",
   messaging: import.meta.env?.VITE_MESSAGING_API_URL || "http://localhost:5005/api/messaging",
   messagingWs: import.meta.env?.VITE_MESSAGING_WS_URL || "http://localhost:5005",
+  expense: import.meta.env?.VITE_EXPENSE_API_URL || "http://localhost:5006/api/expenses",
+  payment: import.meta.env?.VITE_PAYMENT_API_URL || "http://localhost:5007/api/payments",
 };
 
-const SKIP_REFRESH_PATHS = ["/login", "/register", "/refresh", "/forgot-password", "/reset-password"];
+const SKIP_REFRESH_PATHS = ["/login", "/register", "/refresh", "/forgot-password", "/reset-password", "/oauth/"];
 let refreshInFlight = null;
 
 export async function refreshAccessToken() {
@@ -97,3 +99,5 @@ export const groupHttp = createServiceClient(SERVICE_URLS.group);
 export const locationHttp = createServiceClient(SERVICE_URLS.location);
 export const mediaHttp = createServiceClient(SERVICE_URLS.media, 30_000);
 export const messagingHttp = createServiceClient(SERVICE_URLS.messaging);
+export const expenseHttp = createServiceClient(SERVICE_URLS.expense);
+export const paymentHttp = createServiceClient(SERVICE_URLS.payment, 30_000);

@@ -7,6 +7,7 @@ import { LoginPage } from "./features/auth/pages/LoginPage";
 import { RegisterPage } from "./features/auth/pages/RegisterPage";
 import { ForgotPasswordPage } from "./features/auth/pages/ForgotPasswordPage";
 import { ResetPasswordPage } from "./features/auth/pages/ResetPasswordPage";
+import { AuthCallbackPage } from "./features/auth/pages/AuthCallbackPage";
 import { WorkspacePage } from "./pages/WorkspacePage";
 import { JoinGroupPage } from "./pages/JoinGroupPage";
 
@@ -40,6 +41,7 @@ function AppRoutes() {
         }
       />
       <Route path="/reset-password" element={<ResetPasswordPage />} />
+      <Route path="/auth/callback" element={<AuthCallbackPage />} />
 
       <Route
         path="/join"

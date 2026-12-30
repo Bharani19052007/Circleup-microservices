@@ -36,13 +36,6 @@ const getMetadataValue = (call, key) => {
     return values[0].trim()
 }
 
-const unauthorized = (callback) => {
-    return callback({
-        code: grpc.status.UNAUTHENTICATED,
-        message: 'Invalid service credentials'
-    })
-}
-
 const invalidArgument = (callback, message) => {
     return callback({
         code: grpc.status.INVALID_ARGUMENT,
@@ -131,10 +124,18 @@ const createLocationHandlers = (deps = {}) => {
         return handler(call, loggedCallback)
     }
 
-    const authenticateService = (call, expectedServiceName, expectedKey) => {
+    const serviceError = (call, allowedName) => {
         const name = getMetadataValue(call, 'x-service-name')
         const key = getMetadataValue(call, 'x-service-key')
-        return name === expectedServiceName && verifyHex64Key(key, expectedKey)
+        const expected = name === 'group-service' ? env.GROUP_TO_LOCATION_GRPC_KEY
+            : name === 'auth-user-service' ? env.AUTH_SERVICE_SECRET : null
+        if (!expected || !verifyHex64Key(key, expected)) {
+            return { code: grpc.status.UNAUTHENTICATED, message: 'Invalid service credentials' }
+        }
+        if (name !== allowedName) {
+            return { code: grpc.status.PERMISSION_DENIED, message: 'Service is not allowed to call this method' }
+        }
+        return null
     }
 
     const runOperation = async (callback, operation) => {
@@ -151,12 +152,8 @@ const createLocationHandlers = (deps = {}) => {
     }
 
     const authorizeGroupRead = async (call) => {
-        if (!authenticateService(call, 'group-service', env.GROUP_TO_LOCATION_GRPC_KEY)) {
-            throw {
-                code: grpc.status.UNAUTHENTICATED,
-                message: 'Invalid service credentials'
-            }
-        }
+        const denied = serviceError(call, 'group-service')
+        if (denied) throw denied
 
         const { group_id, user_id } = call.request ?? {}
         if (!isValidUuid(group_id) || !isValidUuid(user_id)) {
@@ -246,9 +243,8 @@ const createLocationHandlers = (deps = {}) => {
 
     return {
         stopUserLocationSharing: wrapMethod('StopUserLocationSharing', (call, callback) => {
-            if (!authenticateService(call, 'auth-user-service', env.AUTH_SERVICE_SECRET)) {
-                return unauthorized(callback)
-            }
+            const denied = serviceError(call, 'auth-user-service')
+            if (denied) return callback(denied)
 
             const { user_id, scope, reason, session_id } = call.request ?? {}
             if (!isValidUuid(user_id)) {
@@ -267,9 +263,8 @@ const createLocationHandlers = (deps = {}) => {
         }),
 
         deleteGroupLocationData: wrapMethod('DeleteGroupLocationData', (call, callback) => {
-            if (!authenticateService(call, 'group-service', env.GROUP_TO_LOCATION_GRPC_KEY)) {
-                return unauthorized(callback)
-            }
+            const denied = serviceError(call, 'group-service')
+            if (denied) return callback(denied)
 
             const { group_id } = call.request ?? {}
             if (!isValidUuid(group_id)) {
@@ -280,16 +275,42 @@ const createLocationHandlers = (deps = {}) => {
         }),
 
         stopMemberLocation: wrapMethod('StopMemberLocation', (call, callback) => {
-            if (!authenticateService(call, 'group-service', env.GROUP_TO_LOCATION_GRPC_KEY)) {
-                return unauthorized(callback)
-            }
+            const denied = serviceError(call, 'group-service')
+            if (denied) return callback(denied)
 
-            const { group_id, user_id } = call.request ?? {}
+            const enforceGeneration =
+                ((env.LOCATION_ENFORCE_MEMBERSHIP_GENERATION ?? '').trim().toLowerCase() === 'true')
+            const { group_id, user_id, membership_id } = call.request ?? {}
             if (!isValidUuid(group_id) || !isValidUuid(user_id)) {
                 return invalidArgument(callback, 'Invalid group ID or user ID')
             }
 
-            return runOperation(callback, () => svc.stopMemberLocation(normalizeUuid(group_id), normalizeUuid(user_id)))
+            let normalizedMembershipId = null
+            if (membership_id !== undefined && membership_id !== null && membership_id !== '') {
+                if (!isValidUuid(membership_id)) {
+                    return invalidArgument(callback, 'Invalid membership ID')
+                }
+                normalizedMembershipId = normalizeUuid(membership_id)
+            } else if (enforceGeneration) {
+                return invalidArgument(callback, 'Membership generation ID is required')
+            }
+
+            const options = {}
+            if (normalizedMembershipId !== null) {
+                options.membershipId = normalizedMembershipId
+            }
+            if (enforceGeneration) {
+                options.enforceGeneration = true
+            }
+            if (typeof deps.membershipGuard === 'function') {
+                options.membershipGuard = deps.membershipGuard
+            }
+
+            return runOperation(callback, () =>
+                Object.keys(options).length > 0
+                    ? svc.stopMemberLocation(normalizeUuid(group_id), normalizeUuid(user_id), options)
+                    : svc.stopMemberLocation(normalizeUuid(group_id), normalizeUuid(user_id))
+            )
         }),
 
         getGroupLiveLocations: wrapMethod('GetGroupLiveLocations', (call, callback) => {

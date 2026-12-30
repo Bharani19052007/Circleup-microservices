@@ -20,7 +20,7 @@ export function createMessagingService(deps = {}) {
         const cid = requireUuid(conversationId, "conversationId");
         const uid = requireUuid(userId, "userId");
 
-        const conversation = await convRepo.getConversationById(cid, db);
+        const conversation = await convRepo.getConversationById(cid, db, { actorId: uid });
         if (!conversation) {
             throw new AppError(404, "CONVERSATION_NOT_FOUND", "Conversation not found");
         }
@@ -46,7 +46,7 @@ export function createMessagingService(deps = {}) {
         }
 
         const role = String(membership.role || "").toUpperCase() === "OWNER" ? "owner" : "member";
-        await convRepo.upsertParticipant({ conversationId: cid, userId: uid, role }, db);
+        await convRepo.upsertParticipant({ conversationId: cid, userId: uid, role, actorId: uid }, db);
         const view = await convRepo.getConversationForParticipant({ conversationId: cid, userId: uid }, db);
 
         return { conversation: view ?? conversation, participantRole: role };
@@ -78,19 +78,45 @@ export function createMessagingService(deps = {}) {
                 throw new AppError(403, "FORBIDDEN_GROUP_ACCESS", "Only active group members can open group conversations");
             }
 
-            const { conversation, created } = await convRepo.createOrGetGroupConversation(
-                {
-                    groupId: gid,
-                    title,
-                    avatarUrl,
-                    createdBy: uid,
-                    participantIds: [uid]
-                },
-                db
-            );
-
             const role = String(membership.role || "").toUpperCase() === "OWNER" ? "owner" : "member";
-            await convRepo.upsertParticipant({ conversationId: conversation.id, userId: uid, role }, db);
+            let conversation;
+            let created;
+            if (typeof convRepo.syncVerifiedGroupConversation === "function") {
+                try {
+                    ({ conversation, created } = await convRepo.syncVerifiedGroupConversation(
+                        { groupId: gid, title, avatarUrl, userId: uid, role },
+                        db
+                    ));
+                } catch (err) {
+                    if (err?.code !== "42883") {
+                        throw err;
+                    }
+                    ({ conversation, created } = await convRepo.createOrGetGroupConversation(
+                        {
+                            groupId: gid,
+                            title,
+                            avatarUrl,
+                            createdBy: uid,
+                            participantIds: [uid]
+                        },
+                        db
+                    ));
+                    await convRepo.upsertParticipant({ conversationId: conversation.id, userId: uid, role }, db);
+                }
+            } else {
+                ({ conversation, created } = await convRepo.createOrGetGroupConversation(
+                    {
+                        groupId: gid,
+                        title,
+                        avatarUrl,
+                        createdBy: uid,
+                        participantIds: [uid]
+                    },
+                    db
+                ));
+                await convRepo.upsertParticipant({ conversationId: conversation.id, userId: uid, role }, db);
+            }
+
             const enriched = await convRepo.getConversationForParticipant(
                 { conversationId: conversation.id, userId: uid },
                 db
@@ -146,7 +172,7 @@ export function createMessagingService(deps = {}) {
             }
 
             const role = String(targetMembership.role || "").toUpperCase() === "OWNER" ? "owner" : "member";
-            return convRepo.upsertParticipant({ conversationId: conversation.id, userId: tid, role }, db);
+            return convRepo.upsertParticipant({ conversationId: conversation.id, userId: tid, role, actorId }, db);
         },
 
         async removeParticipant({ conversationId, targetUserId, actorId, token, requestId }) {
@@ -168,7 +194,7 @@ export function createMessagingService(deps = {}) {
             }
 
             const removed = await convRepo.deactivateParticipant(
-                { conversationId: conversation.id, userId: tid },
+                { conversationId: conversation.id, userId: tid, actorId: aid },
                 db
             );
             if (!removed) {
@@ -225,7 +251,7 @@ export function createMessagingService(deps = {}) {
         async editMessage({ messageId, senderId, token, body, requestId }) {
             const mid = requireUuid(messageId, "messageId");
             const sid = requireUuid(senderId, "senderId");
-            const msg = await msgRepo.getMessageById(mid, db);
+            const msg = await msgRepo.getMessageById(mid, db, { actorId: sid });
             if (!msg) {
                 throw new AppError(404, "MESSAGE_NOT_FOUND", "Message not found");
             }
@@ -241,7 +267,7 @@ export function createMessagingService(deps = {}) {
         async deleteMessage({ messageId, actorId, token, requestId }) {
             const mid = requireUuid(messageId, "messageId");
             const aid = requireUuid(actorId, "actorId");
-            const msg = await msgRepo.getMessageById(mid, db);
+            const msg = await msgRepo.getMessageById(mid, db, { actorId: aid });
             if (!msg) {
                 throw new AppError(404, "MESSAGE_NOT_FOUND", "Message not found");
             }
@@ -260,7 +286,7 @@ export function createMessagingService(deps = {}) {
         async markMessageDelivered({ messageId, userId, token, requestId }) {
             const mid = requireUuid(messageId, "messageId");
             const uid = requireUuid(userId, "userId");
-            const msg = await msgRepo.getMessageById(mid, db);
+            const msg = await msgRepo.getMessageById(mid, db, { actorId: uid });
             if (!msg) {
                 throw new AppError(404, "MESSAGE_NOT_FOUND", "Message not found");
             }
@@ -279,7 +305,7 @@ export function createMessagingService(deps = {}) {
         async markMessageRead({ messageId, userId, token, requestId }) {
             const mid = requireUuid(messageId, "messageId");
             const uid = requireUuid(userId, "userId");
-            const msg = await msgRepo.getMessageById(mid, db);
+            const msg = await msgRepo.getMessageById(mid, db, { actorId: uid });
             if (!msg) {
                 throw new AppError(404, "MESSAGE_NOT_FOUND", "Message not found");
             }
@@ -314,8 +340,8 @@ export function createMessagingService(deps = {}) {
             return assertConversationAccess({ conversationId, userId, token, requestId });
         },
 
-        async listActiveParticipantIds({ conversationId }) {
-            return convRepo.listActiveParticipantIds(conversationId, db);
+        async listActiveParticipantIds({ conversationId, actorId = null }) {
+            return convRepo.listActiveParticipantIds(conversationId, db, { actorId });
         },
 
         async listConversationPeerIds({ userId }) {

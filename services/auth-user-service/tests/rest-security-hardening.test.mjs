@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -14,14 +14,15 @@ process.env.SUPABASE_URL ||= "https://example.supabase.co";
 process.env.SUPABASE_SERVICE_ROLE_KEY ||= "sb_secret_test_placeholder";
 process.env.SUPABASE_PUBLISHABLE_KEY ||= "sb_publishable_test_placeholder";
 
-const { createApp } = await import(`${SERVICE_DIR}/src/app.js`);
-const { createRateLimiter } = await import(`${SERVICE_DIR}/src/middleware/rateLimit.js`);
+const toUrl = (p) => pathToFileURL(p).href;
+const { createApp } = await import(toUrl(`${SERVICE_DIR}/src/app.js`));
+const { createRateLimiter } = await import(toUrl(`${SERVICE_DIR}/src/middleware/rateLimit.js`));
 const {
     resetUserPassword,
     extractJwtAmrMethods,
     getPasswordResetRedirectUrl
-} = await import(`${SERVICE_DIR}/src/services/auth.service.js`);
-const authorizeAccountAction = (await import(`${SERVICE_DIR}/src/middleware/authorizeAccountAction.js`)).default;
+} = await import(toUrl(`${SERVICE_DIR}/src/services/auth.service.js`));
+const authorizeAccountAction = (await import(toUrl(`${SERVICE_DIR}/src/middleware/authorizeAccountAction.js`))).default;
 
 function makeJwt(payload) {
     const h = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");

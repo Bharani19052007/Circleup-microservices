@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { once } from "node:events";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { devNull } from "node:os";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -18,10 +18,11 @@ process.env.SUPABASE_SCHEMA ||= "group_service";
 process.env.AUTH_SUPABASE_URL ||= "https://example.supabase.co";
 process.env.AUTH_SUPABASE_PUBLISHABLE_KEY ||= "sb_publishable_test_placeholder";
 
-const { createApp } = await import(`${SERVICE_DIR}/src/app.js`);
-const { createRateLimiter } = await import(`${SERVICE_DIR}/src/middleware/rateLimit.js`);
-const { createGroup } = await import(`${SERVICE_DIR}/src/services/group.service.js`);
-const { createInvitation } = await import(`${SERVICE_DIR}/src/services/invitation.service.js`);
+const toUrl = (p) => pathToFileURL(p).href;
+const { createApp } = await import(toUrl(`${SERVICE_DIR}/src/app.js`));
+const { createRateLimiter } = await import(toUrl(`${SERVICE_DIR}/src/middleware/rateLimit.js`));
+const { createGroup } = await import(toUrl(`${SERVICE_DIR}/src/services/group.service.js`));
+const { createInvitation } = await import(toUrl(`${SERVICE_DIR}/src/services/invitation.service.js`));
 
 async function withServer(app, fn) {
     const server = createServer(app);

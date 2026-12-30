@@ -579,3 +579,41 @@ test("Phase 7: OWNER and MEMBER permissions preserved under new revocation handl
     await c.calls.request("leave", group, user, call.id);
     assert.equal((await c.calls.request("end", group, owner, call.id)).status, "ended");
 });
+
+test("Phase 7.1: LIVEKIT_INTERNAL_URL and LIVEKIT_ALLOWED_GROUP_IDS enforced strictly", async () => {
+    const allowedGroup = group;
+    const otherGroup = randomUUID();
+    const env = {
+        NODE_ENV: "production",
+        LIVEKIT_ENABLED: "true",
+        LIVEKIT_URL: "wss://localhost:17443",
+        LIVEKIT_INTERNAL_URL: "http://livekit:7880",
+        LIVEKIT_ALLOWED_GROUP_IDS: ` ${allowedGroup.toUpperCase()} `,
+        LIVEKIT_API_KEY: config.key,
+        LIVEKIT_API_SECRET: config.secret
+    };
+    const cfg = configuration(env);
+    assert.equal(cfg.url, "wss://localhost:17443");
+    assert.equal(cfg.internalUrl, "http://livekit:7880");
+    assert.ok(cfg.allowedGroupIds.has(allowedGroup));
+    assert.equal(cfg.allowedGroupIds.has(otherGroup), false);
+    assert.throws(() => configuration({ ...env, LIVEKIT_ALLOWED_GROUP_IDS: "not-a-uuid" }));
+    assert.throws(() => configuration({ ...env, LIVEKIT_INTERNAL_URL: "http://public.example.com:7880" }));
+    assert.equal(configuration({ ...env, LIVEKIT_ALLOWED_GROUP_IDS: "" }).allowedGroupIds.size, 0);
+
+    const f = fixture();
+    const scopedCalls = createCalls({ ...f.deps, config: cfg });
+    const activeCall = await scopedCalls.start(allowedGroup, owner, "voice");
+    await assert.rejects(scopedCalls.start(otherGroup, owner, "voice"), { status: 403 });
+    await assert.rejects(scopedCalls.request("active", otherGroup, owner), { status: 403 });
+    await assert.rejects(scopedCalls.request("join", otherGroup, owner, activeCall.id), { status: 403 });
+
+    // evictUserCalls removes and revokes even after a group is removed from allowlist
+    const drainedCfg = { ...cfg, allowedGroupIds: new Set() };
+    const drainedCalls = createCalls({ ...f.deps, config: drainedCfg });
+    await scopedCalls.request("join", allowedGroup, user, activeCall.id);
+    f.state.live = [{ identity: user }];
+    await drainedCalls.evictUserCalls(user);
+    assert.equal(f.state.live.length, 0);
+    assert.equal((await f.deps.store.participants())[0].revoked, true);
+});

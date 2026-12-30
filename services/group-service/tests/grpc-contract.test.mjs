@@ -41,7 +41,7 @@ test("Group gRPC over loopback TLS, simulated Auth, Media and Supabase", async t
     Object.assign(process.env, {
         SUPABASE_URL: "http://127.0.0.1:1", AUTH_SUPABASE_URL: "http://127.0.0.1:1",
         SUPABASE_SECRET_KEY: key(), AUTH_SUPABASE_PUBLISHABLE_KEY: key(), SUPABASE_SCHEMA: "group_service",
-        MEDIA_SERVICE_GRPC_KEY: key(), LOCATION_SERVICE_GRPC_KEY: key(),
+        EXPENSE_TO_GROUP_GRPC_KEY: key(), MEDIA_SERVICE_GRPC_KEY: key(), LOCATION_SERVICE_GRPC_KEY: key(),
         AUTH_TO_GROUP_GRPC_KEY: key(),
         GROUP_TO_AUTH_GRPC_KEY: key(), GROUP_TO_MEDIA_GRPC_KEY: key(), GROUP_TO_LOCATION_GRPC_KEY: key()
     });
@@ -66,7 +66,12 @@ test("Group gRPC over loopback TLS, simulated Auth, Media and Supabase", async t
     auth.auth.getUser = async raw => raw === token ? { data: { user: { id: user } } } : { error: { status: 401 } };
     let member = true, configured = true;
     db.from = table => ({
-        select() { return this; }, eq() { return this; },
+        select() { return this; }, eq(column, value) { this[column] = value; return this; },
+        async in(column, ids) {
+            assert.equal(this.group_id, group);
+            assert.equal(column, "user_id");
+            return { data: ids.includes(user) ? [{ user_id: user, role: "MEMBER" }] : [] };
+        },
         async maybeSingle() {
             const data = {
                 groups: { id: group }, group_members: member ? { role: "MEMBER" } : null
@@ -170,6 +175,21 @@ test("Group gRPC over loopback TLS, simulated Auth, Media and Supabase", async t
             );
         });
     }
+
+    await t.test("Expense batch binds actor, group and participant set", async () => {
+        const options = { serviceName: "expense-service", serviceKey: process.env.EXPENSE_TO_GROUP_GRPC_KEY };
+        const req = { group_id: group, user_id: user, member_ids: [user, randomUUID()] };
+        const batch = (overrides = {}) => callAsMedia("checkGroupMemberships", { ...req, ...overrides }, options);
+        assert.deepEqual((await batch()).results.map(r => !!r.is_member), [true, false]);
+        await assert.rejects(callAsMedia("checkGroupMemberships", req), { code: grpc.status.PERMISSION_DENIED });
+        await assert.rejects(batch({ user_id: randomUUID() }), { code: grpc.status.PERMISSION_DENIED });
+        for (const member_ids of [[], ["bad"], Array(101).fill(user)]) {
+            await assert.rejects(batch({ member_ids }), { code: grpc.status.INVALID_ARGUMENT });
+        }
+        member = false;
+        try { await assert.rejects(batch(), { code: grpc.status.PERMISSION_DENIED }); }
+        finally { member = true; }
+    });
 
     await t.test("Media identity calls all six Group RPCs", async () => {
         assert.equal((await callAsMedia("checkGroupExists", { group_id: group }, { jwt: null })).exists, true);
@@ -403,6 +423,34 @@ test("Group gRPC over loopback TLS, simulated Auth, Media and Supabase", async t
             }, false),
             { code: grpc.status.PERMISSION_DENIED }
         );
+    });
+
+    await t.test("NotifyAccountLifecycle allows only auth-user-service without user JWT", async () => {
+        const authMeta = new grpc.Metadata();
+        authMeta.set("x-service-name", "auth-user-service");
+        authMeta.set("x-service-key", authKey);
+        const identity = await authenticateCall({
+            metadata: authMeta,
+            getPath: () => "/circleup.group.v1.GroupService/NotifyAccountLifecycle"
+        }, false);
+        assert.equal(identity.service, "auth-user-service");
+        assert.equal(identity.userId, null);
+
+        for (const [svc, envName] of [
+            ["media-service", "MEDIA_SERVICE_GRPC_KEY"],
+            ["location-service", "LOCATION_SERVICE_GRPC_KEY"]
+        ]) {
+            const otherMeta = new grpc.Metadata();
+            otherMeta.set("x-service-name", svc);
+            otherMeta.set("x-service-key", process.env[envName]);
+            await assert.rejects(
+                authenticateCall({
+                    metadata: otherMeta,
+                    getPath: () => "/circleup.group.v1.GroupService/NotifyAccountLifecycle"
+                }, false),
+                { code: grpc.status.PERMISSION_DENIED }
+            );
+        }
     });
 
     await t.test("Auth rejects duplicate configured service keys", async () => {

@@ -25,7 +25,8 @@ export function Avatar({
   online = false,
   className = "",
 }) {
-  const [imgError, setImgError] = useState(false);
+  const [failedSrc, setFailedSrc] = useState(null);
+  const imgError = Boolean(src) && failedSrc === src;
 
   const dims =
     size === "sm"
@@ -36,13 +37,20 @@ export function Avatar({
       ? "h-20 w-20 text-xl"
       : "h-10 w-10 text-sm";
 
+  const showImage = Boolean(src) && !imgError;
+
   return (
-    <div className={cn("relative inline-flex shrink-0 items-center justify-center", className)}>
-      {src && !imgError ? (
+    <div
+      data-avatar-mode={showImage ? "image" : "fallback"}
+      className={cn("relative inline-flex shrink-0 items-center justify-center", className)}
+    >
+      {showImage ? (
         <img
           src={src}
           alt={name}
-          onError={() => setImgError(true)}
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setFailedSrc(src)}
           className={cn(dims, "rounded-full object-cover ring-1 ring-black/5 dark:ring-white/10")}
         />
       ) : (

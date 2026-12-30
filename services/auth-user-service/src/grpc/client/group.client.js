@@ -575,6 +575,52 @@ const getGroupRules = async (
     );
 };
 
+const LIFECYCLE_STATUSES = new Set(["ACTIVE", "SUSPENDED", "DELETED"]);
+
+const notifyAccountLifecycle = async (event, options = {}) => {
+    if (!event || typeof event !== "object") {
+        throw new AppError(400, "INVALID_LIFECYCLE_EVENT", "Lifecycle event payload is required");
+    }
+
+    const eventId = event.event_id ?? event.eventId;
+    const userId = event.user_id ?? event.userId;
+    const rawStatus = typeof event.status === "string" ? event.status.trim().toUpperCase() : "";
+    const accountVersion = Number(event.account_version ?? event.accountVersion);
+    const occurredAtRaw = typeof (event.occurred_at ?? event.occurredAt) === "string"
+        ? (event.occurred_at ?? event.occurredAt).trim()
+        : "";
+    const occurredAtMs = Date.parse(occurredAtRaw);
+
+    if (!isValidUuid(eventId)) {
+        throw new AppError(400, "INVALID_EVENT_ID", "Invalid lifecycle event ID");
+    }
+    if (!isValidUuid(userId)) {
+        throw new AppError(400, "INVALID_USER_ID", "Invalid user ID");
+    }
+    if (!LIFECYCLE_STATUSES.has(rawStatus)) {
+        throw new AppError(400, "INVALID_LIFECYCLE_STATUS", "Invalid account lifecycle status");
+    }
+    if (!Number.isSafeInteger(accountVersion) || accountVersion < 1) {
+        throw new AppError(400, "INVALID_ACCOUNT_VERSION", "Invalid account version");
+    }
+    if (!occurredAtRaw || !Number.isFinite(occurredAtMs)) {
+        throw new AppError(400, "INVALID_OCCURRED_AT", "Invalid lifecycle timestamp");
+    }
+
+    return invokeGroupRpc(
+        "NotifyAccountLifecycle",
+        {
+            event_id: normalizeUuid(eventId),
+            user_id: normalizeUuid(userId),
+            status: rawStatus,
+            account_version: String(accountVersion),
+            occurred_at: new Date(occurredAtMs).toISOString()
+        },
+        null,
+        options
+    );
+};
+
 const closeGroupClient = () => {
     if (cachedClient) {
         cachedClient.close();
@@ -590,6 +636,7 @@ export {
     getStorageLimit,
     checkFeatureEnabled,
     getGroupRules,
+    notifyAccountLifecycle,
     closeGroupClient,
     resolveRetryConfig,
     MAX_RETRY_ATTEMPTS,

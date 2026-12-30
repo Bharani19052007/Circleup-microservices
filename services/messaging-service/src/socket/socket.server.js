@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { Server } from "socket.io";
+import { createAdapter } from "@socket.io/redis-adapter";
 
 import { parseAllowedOrigins } from "../app.js";
 import {
@@ -10,8 +11,11 @@ import {
 import { messagingService as defaultMessagingService } from "../services/messaging.service.js";
 import { AppError, isValidUuid, normalizeUuid, requireUuid } from "../utils/errors.js";
 import { createPresenceTracker } from "./presence.js";
+import { createRedisPresenceTracker } from "./redisPresence.js";
 import { createSocketRateLimiter } from "./rateLimit.js";
+import { createRedisSocketRateLimiter } from "./redisRateLimit.js";
 import { createTypingTracker } from "./typing.js";
+import { createRedisTypingTracker } from "./redisTyping.js";
 
 export const userRoom = (userId) => `user:${normalizeUuid(userId)}`;
 export const conversationRoom = (conversationId) => `conv:${normalizeUuid(conversationId)}`;
@@ -66,16 +70,55 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
     const maxSocketsPerUser = Number(deps.maxSocketsPerUser ?? process.env.SOCKET_MAX_CONNECTIONS_PER_USER ?? 20);
     const verifyToken = deps.verifyToken;
     const checkUserStatus = deps.checkUserStatus;
+    const accountRevocation = deps.accountRevocation ?? null;
 
-    const rateLimiter = deps.rateLimiter ?? createSocketRateLimiter(deps.rateLimitOptions);
-    const presenceTracker = deps.presenceTracker ?? createPresenceTracker({
-        offlineGraceMs: deps.presenceOfflineGraceMs ?? Number(process.env.PRESENCE_OFFLINE_GRACE_MS ?? 5000),
-        getPresencePrivacy: deps.getPresencePrivacy
-    });
-    const typingTracker = deps.typingTracker ?? createTypingTracker({
-        expireMs: deps.typingExpireMs ?? Number(process.env.TYPING_EXPIRE_MS ?? 5000),
-        minEmitIntervalMs: deps.typingMinEmitIntervalMs ?? 1000
-    });
+    const redisRuntime = deps.redisRuntime ?? null;
+    const logDegraded = (component) => (details) => {
+        console.warn(JSON.stringify({
+            timestamp: new Date().toISOString(),
+            level: "warn",
+            service: "messaging-service",
+            component,
+            event: "redis_degraded",
+            ...details
+        }));
+    };
+
+    const rateLimiter = deps.rateLimiter ?? (redisRuntime
+        ? createRedisSocketRateLimiter({
+            redisClient: redisRuntime.cmdClient,
+            prefix: redisRuntime.prefix,
+            limits: deps.rateLimitOptions?.limits,
+            onDegraded: logDegraded("socket-rate-limit")
+        })
+        : createSocketRateLimiter(deps.rateLimitOptions));
+    const presenceTracker = deps.presenceTracker ?? (redisRuntime
+        ? createRedisPresenceTracker({
+            redisClient: redisRuntime.cmdClient,
+            prefix: redisRuntime.prefix,
+            instanceId: deps.instanceId,
+            offlineGraceMs: deps.presenceOfflineGraceMs ?? Number(process.env.PRESENCE_OFFLINE_GRACE_MS ?? 5000),
+            connectionTtlMs: deps.presenceConnectionTtlMs ?? Number(process.env.PRESENCE_CONNECTION_TTL_MS ?? 45000),
+            heartbeatIntervalMs: deps.presenceHeartbeatIntervalMs,
+            getPresencePrivacy: deps.getPresencePrivacy,
+            onDegraded: logDegraded("presence")
+        })
+        : createPresenceTracker({
+            offlineGraceMs: deps.presenceOfflineGraceMs ?? Number(process.env.PRESENCE_OFFLINE_GRACE_MS ?? 5000),
+            getPresencePrivacy: deps.getPresencePrivacy
+        }));
+    const typingTracker = deps.typingTracker ?? (redisRuntime
+        ? createRedisTypingTracker({
+            redisClient: redisRuntime.cmdClient,
+            prefix: redisRuntime.prefix,
+            expireMs: deps.typingExpireMs ?? Number(process.env.TYPING_EXPIRE_MS ?? 5000),
+            minEmitIntervalMs: deps.typingMinEmitIntervalMs ?? 1000,
+            onDegraded: logDegraded("typing")
+        })
+        : createTypingTracker({
+            expireMs: deps.typingExpireMs ?? Number(process.env.TYPING_EXPIRE_MS ?? 5000),
+            minEmitIntervalMs: deps.typingMinEmitIntervalMs ?? 1000
+        }));
 
     const io = new Server(httpServer, {
         cors: {
@@ -93,10 +136,23 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
         maxHttpBufferSize: Number(deps.maxHttpBufferSize ?? process.env.SOCKET_MAX_HTTP_BUFFER_SIZE ?? 16_384)
     });
 
+    if (redisRuntime) {
+        io.adapter(createAdapter(redisRuntime.pubClient, redisRuntime.subClient, {
+            key: `${redisRuntime.prefix}socket.io`
+        }));
+    }
+
     // Reject arbitrary or unauthorized clients during WebSocket handshake.
     io.use(async (socket, next) => {
         const requestId = randomUUID();
         try {
+            const clientIp =
+                socket.handshake?.headers?.["x-forwarded-for"]?.split?.(",")?.[0]?.trim?.() ||
+                socket.handshake?.address ||
+                socket.conn?.remoteAddress ||
+                "unknown";
+            await enforceRateLimit(`ip:${clientIp}`, "ws:connect");
+
             const rawToken =
                 socket.handshake?.auth?.token ??
                 socket.handshake?.headers?.authorization ??
@@ -114,7 +170,23 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
                 requestId
             });
 
-            if (presenceTracker.getConnectionCount(verified.user.id) >= maxSocketsPerUser) {
+            if (accountRevocation) {
+                let revoked = false;
+                try {
+                    revoked = await accountRevocation.isUserRevoked(verified.user.id);
+                } catch {
+                    const err = new Error("Account verification temporarily unavailable");
+                    err.data = { code: "REVOCATION_CHECK_UNAVAILABLE", statusCode: 503, requestId };
+                    return next(err);
+                }
+                if (revoked) {
+                    const err = new Error("User account is inactive or suspended");
+                    err.data = { code: "ACCOUNT_INACTIVE", statusCode: 403, requestId };
+                    return next(err);
+                }
+            }
+
+            if ((await presenceTracker.getConnectionCount(verified.user.id)) >= maxSocketsPerUser) {
                 const err = new Error("Maximum concurrent connections reached");
                 err.data = { code: "TOO_MANY_CONNECTIONS", statusCode: 429, requestId };
                 return next(err);
@@ -140,6 +212,9 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
             return next(err);
         }
     });
+
+    let closingServer = false;
+    const isShuttingDown = () => closingServer;
 
     const emitPresenceToAuthorizedPeers = async (userId, eventName, payload) => {
         try {
@@ -194,17 +269,37 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
         socket.data.expiryTimer = timer;
     };
 
-    const assertSocketTokenNotLocallyExpired = (socket) => {
+    const assertSocketTokenNotLocallyExpired = async (socket) => {
         const expMs = decodeJwtExpiryMs(socket.data.token);
         if (expMs !== null && expMs <= Date.now()) {
             socket.emit("auth:expired", { code: "TOKEN_EXPIRED", message: "Session expired" });
             socket.disconnect(true);
             throw new AppError(401, "TOKEN_EXPIRED", "Session expired");
         }
+        if (accountRevocation) {
+            let revoked = false;
+            try {
+                revoked = await accountRevocation.isUserRevoked(socket.data.user.id);
+            } catch {
+                throw new AppError(503, "REVOCATION_CHECK_UNAVAILABLE", "Account verification temporarily unavailable");
+            }
+            if (revoked) {
+                socket.emit("auth:expired", { code: "ACCOUNT_INACTIVE", message: "User account is inactive or suspended" });
+                socket.disconnect(true);
+                throw new AppError(403, "ACCOUNT_INACTIVE", "User account is inactive or suspended");
+            }
+        }
     };
 
-    const enforceRateLimit = (userId, bucket) => {
-        const res = rateLimiter.consume(userId, bucket);
+    const enforceRateLimit = async (userId, bucket) => {
+        const res = await rateLimiter.consume(userId, bucket);
+        if (res?.unavailable && !res?.allowed) {
+            throw new AppError(
+                503,
+                "RATE_LIMIT_UNAVAILABLE",
+                "Rate limiting dependency temporarily unavailable"
+            );
+        }
         if (!res.allowed) {
             throw new AppError(
                 429,
@@ -236,14 +331,14 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
         socket.join(userRoom(userId));
         armExpiryTimer(socket);
 
-        const presenceState = presenceTracker.trackConnect({ userId, socketId: socket.id });
-        if (presenceState.transitionedOnline) {
-            void emitPresenceToAuthorizedPeers(
-                userId,
-                "presence:online",
-                presenceTracker.getPresencePayload(userId, "online")
-            );
-        }
+        void Promise.resolve(presenceTracker.trackConnect({ userId, socketId: socket.id }))
+            .then(async (presenceState) => {
+                if (presenceState?.transitionedOnline) {
+                    const payload = await presenceTracker.getPresencePayload(userId, "online");
+                    void emitPresenceToAuthorizedPeers(userId, "presence:online", payload);
+                }
+            })
+            .catch(() => {});
 
         logSocketEvent({
             event: "connection",
@@ -254,7 +349,7 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
         socket.on("auth:refresh", async (payload, ack) => {
             const requestId = randomUUID();
             try {
-                enforceRateLimit(userId, "auth:refresh");
+                await enforceRateLimit(userId, "auth:refresh");
                 const rawToken = isPlainObject(payload) ? payload.token : null;
                 const token = extractAuthToken(rawToken);
                 if (!token) {
@@ -268,6 +363,17 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
                 });
                 if (verified.user.id !== userId) {
                     throw new AppError(403, "IDENTITY_MISMATCH", "Refreshed token user mismatch");
+                }
+                if (accountRevocation) {
+                    let revoked = false;
+                    try {
+                        revoked = await accountRevocation.isUserRevoked(userId);
+                    } catch {
+                        throw new AppError(503, "REVOCATION_CHECK_UNAVAILABLE", "Account verification temporarily unavailable");
+                    }
+                    if (revoked) {
+                        throw new AppError(403, "ACCOUNT_INACTIVE", "User account is inactive or suspended");
+                    }
                 }
 
                 socket.data.token = verified.token;
@@ -287,8 +393,8 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
             const requestId = randomUUID();
             let cid = null;
             try {
-                assertSocketTokenNotLocallyExpired(socket);
-                enforceRateLimit(userId, "conversation:join");
+                await assertSocketTokenNotLocallyExpired(socket);
+                await enforceRateLimit(userId, "conversation:join");
                 if (!isPlainObject(payload)) {
                     throw new AppError(400, "INVALID_ARGUMENT", "Invalid conversation:join payload");
                 }
@@ -304,8 +410,8 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
                 await socket.join(conversationRoom(cid));
                 socket.data.joinedConversations.add(cid);
 
-                const participantIds = await service.listActiveParticipantIds({ conversationId: cid });
-                const onlineUserIds = presenceTracker.getOnlineUserIds(participantIds);
+                const participantIds = await service.listActiveParticipantIds({ conversationId: cid, actorId: userId });
+                const onlineUserIds = await presenceTracker.getOnlineUserIds(participantIds);
 
                 logSocketEvent({
                     event: "conversation:join",
@@ -345,7 +451,7 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
                     throw new AppError(400, "INVALID_ARGUMENT", "Invalid conversation:leave payload");
                 }
                 const cid = requireUuid(payload.conversationId, "conversationId");
-                const wasTyping = typingTracker.stop({ conversationId: cid, userId });
+                const wasTyping = await typingTracker.stop({ conversationId: cid, userId });
                 socket.data.typingConversations.delete(cid);
                 if (wasTyping) {
                     socket.to(conversationRoom(cid)).emit("typing:update", {
@@ -370,8 +476,8 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
             let clientMsgId = null;
 
             try {
-                assertSocketTokenNotLocallyExpired(socket);
-                enforceRateLimit(userId, "message:send");
+                await assertSocketTokenNotLocallyExpired(socket);
+                await enforceRateLimit(userId, "message:send");
 
                 if (!isPlainObject(payload)) {
                     throw new AppError(400, "INVALID_ARGUMENT", "Message payload must be an object");
@@ -406,7 +512,7 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
 
                 // Clear active typing indicator once message commits
                 socket.data.typingConversations.delete(cid);
-                if (typingTracker.stop({ conversationId: cid, userId })) {
+                if (await typingTracker.stop({ conversationId: cid, userId })) {
                     socket.to(conversationRoom(cid)).emit("typing:update", {
                         conversationId: cid,
                         userId,
@@ -422,7 +528,7 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
                 });
 
                 if (!result.duplicate) {
-                    const participantIds = await service.listActiveParticipantIds({ conversationId: cid });
+                    const participantIds = await service.listActiveParticipantIds({ conversationId: cid, actorId: userId });
                     const targets = [conversationRoom(cid), ...participantIds.map(userRoom)];
                     io.to(targets).emit("message:new", {
                         conversationId: cid,
@@ -468,8 +574,8 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
             const requestId = randomUUID();
             let cid = null;
             try {
-                assertSocketTokenNotLocallyExpired(socket);
-                enforceRateLimit(userId, "receipt");
+                await assertSocketTokenNotLocallyExpired(socket);
+                await enforceRateLimit(userId, "receipt");
                 if (!isPlainObject(payload)) {
                     throw new AppError(400, "INVALID_ARGUMENT", "Receipt payload must be an object");
                 }
@@ -510,7 +616,8 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
                 }
 
                 const participantIds = await service.listActiveParticipantIds({
-                    conversationId: result.conversationId
+                    conversationId: result.conversationId,
+                    actorId: userId
                 });
                 const targets = [
                     conversationRoom(result.conversationId),
@@ -544,8 +651,8 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
             const requestId = randomUUID();
             let cid = null;
             try {
-                assertSocketTokenNotLocallyExpired(socket);
-                enforceRateLimit(userId, "typing");
+                await assertSocketTokenNotLocallyExpired(socket);
+                await enforceRateLimit(userId, "typing");
                 if (!isPlainObject(payload)) {
                     throw new AppError(400, "INVALID_ARGUMENT", "Typing payload must be an object");
                 }
@@ -559,7 +666,7 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
                 });
 
                 socket.data.typingConversations.add(cid);
-                const { shouldEmit } = typingTracker.start({
+                const { shouldEmit } = await typingTracker.start({
                     conversationId: cid,
                     userId,
                     onExpire: ({ conversationId, userId: uid }) => {
@@ -591,8 +698,8 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
             const requestId = randomUUID();
             let cid = null;
             try {
-                assertSocketTokenNotLocallyExpired(socket);
-                enforceRateLimit(userId, "typing");
+                await assertSocketTokenNotLocallyExpired(socket);
+                await enforceRateLimit(userId, "typing");
                 if (!isPlainObject(payload)) {
                     throw new AppError(400, "INVALID_ARGUMENT", "Typing payload must be an object");
                 }
@@ -606,7 +713,7 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
                 });
 
                 socket.data.typingConversations.delete(cid);
-                const stopped = typingTracker.stop({ conversationId: cid, userId });
+                const stopped = await typingTracker.stop({ conversationId: cid, userId });
                 if (stopped) {
                     socket.to(conversationRoom(cid)).emit("typing:update", {
                         conversationId: cid,
@@ -626,8 +733,8 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
             const requestId = randomUUID();
             let cid = null;
             try {
-                assertSocketTokenNotLocallyExpired(socket);
-                enforceRateLimit(userId, "conversation:sync");
+                await assertSocketTokenNotLocallyExpired(socket);
+                await enforceRateLimit(userId, "conversation:sync");
                 if (!isPlainObject(payload)) {
                     throw new AppError(400, "INVALID_ARGUMENT", "Sync payload must be an object");
                 }
@@ -689,10 +796,19 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
             }
         });
 
-        socket.on("disconnect", () => {
+        socket.on("disconnect", async () => {
             if (socket.data.expiryTimer) {
                 clearTimeout(socket.data.expiryTimer);
                 socket.data.expiryTimer = null;
+            }
+
+            if (isShuttingDown()) {
+                logSocketEvent({
+                    event: "disconnect",
+                    requestId: socket.data.handshakeRequestId,
+                    userId
+                });
+                return;
             }
 
             const disconnectConversations = new Set([
@@ -700,7 +816,7 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
                 ...(socket.data.typingConversations || [])
             ]);
 
-            typingTracker.clearUserConversations({
+            await typingTracker.clearUserConversations({
                 userId,
                 conversationIds: disconnectConversations,
                 onStopped: ({ conversationId, userId: uid }) => {
@@ -712,7 +828,7 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
                 }
             });
 
-            presenceTracker.trackDisconnect({
+            await presenceTracker.trackDisconnect({
                 userId,
                 socketId: socket.id,
                 onOffline: async (offlinePayload) => {
@@ -729,9 +845,14 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
     });
 
     const closeSocketServer = async () => {
+        closingServer = true;
+        if (typeof presenceTracker.cleanupOwnedSockets === "function") {
+            await presenceTracker.cleanupOwnedSockets().catch(() => {});
+        }
         presenceTracker.clearAllTimers();
         typingTracker.clearAllTimers();
-        io.disconnectSockets(true);
+        // Use io.local so shutting down one replica never broadcasts cluster-wide disconnects via Redis adapter.
+        io.local.disconnectSockets(true);
         await Promise.race([
             new Promise((resolve) => {
                 io.close(() => resolve());
@@ -743,11 +864,22 @@ export function createMessagingSocketServer(httpServer, deps = {}) {
         }
     };
 
+    const revokeUserSessions = (userId, status = "SUSPENDED") => {
+        const room = userRoom(userId);
+        // Intentional cluster-wide broadcast via Redis adapter so all replicas disconnect the revoked user.
+        io.to(room).emit("auth:expired", {
+            code: status === "DELETED" ? "ACCOUNT_DELETED" : "ACCOUNT_INACTIVE",
+            message: "User account is inactive or suspended"
+        });
+        io.in(room).disconnectSockets(true);
+    };
+
     return {
         io,
         presenceTracker,
         typingTracker,
         rateLimiter,
+        revokeUserSessions,
         closeSocketServer
     };
 }
