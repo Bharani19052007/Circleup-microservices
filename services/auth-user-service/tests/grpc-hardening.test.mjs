@@ -96,6 +96,8 @@ const MEDIA_KEY = "b".repeat(64);
 const LOCATION_KEY = "c".repeat(64);
 const AUTH_TO_GROUP_KEY = "d".repeat(64);
 const MESSAGING_KEY = "e".repeat(64);
+const EXPENSE_KEY = "f".repeat(64);
+const PAYMENT_KEY = "9".repeat(64);
 
 const invokeHandler = (handler, request) =>
     new Promise((resolve) => {
@@ -265,6 +267,8 @@ test("Auth gRPC config rejects missing, non-hex64, or reused directional service
 
     assert.doesNotThrow(() => validateGrpcServerConfig(baseEnv));
     assert.throws(() => validateGrpcServerConfig({ ...baseEnv, EXPENSE_TO_AUTH_GRPC_KEY: GROUP_KEY }), /distinct/);
+    assert.throws(() => validateGrpcServerConfig({ ...baseEnv, PAYMENT_TO_AUTH_GRPC_KEY: "bad" }), /PAYMENT_TO_AUTH_GRPC_KEY/);
+    assert.throws(() => validateGrpcServerConfig({ ...baseEnv, PAYMENT_TO_AUTH_GRPC_KEY: GROUP_KEY }), /distinct/);
 
     assert.throws(
         () => validateGrpcServerConfig({ ...baseEnv, NODE_ENV: "production", GRPC_PORT: "0" }),
@@ -375,7 +379,9 @@ test("Group and Media RPC authorization is strictly isolated in both directions 
     const prevGroup = process.env.GROUP_TO_AUTH_GRPC_KEY;
     const prevMedia = process.env.MEDIA_TO_AUTH_GRPC_KEY;
     const prevExpense = process.env.EXPENSE_TO_AUTH_GRPC_KEY;
-    process.env.EXPENSE_TO_AUTH_GRPC_KEY = "f".repeat(64);
+    const prevPayment = process.env.PAYMENT_TO_AUTH_GRPC_KEY;
+    process.env.EXPENSE_TO_AUTH_GRPC_KEY = EXPENSE_KEY;
+    process.env.PAYMENT_TO_AUTH_GRPC_KEY = PAYMENT_KEY;
     const prevMessaging = process.env.MESSAGING_TO_AUTH_GRPC_KEY;
     process.env.GROUP_TO_AUTH_GRPC_KEY = GROUP_KEY;
     process.env.MEDIA_TO_AUTH_GRPC_KEY = MEDIA_KEY;
@@ -447,19 +453,33 @@ test("Group and Media RPC authorization is strictly isolated in both directions 
                 client[method](req, md, (err, resp) => (err ? reject(err) : resolve(resp)));
             });
 
-        // Group allowed on Group RPCs, rejected on Media RPCs
+        // Group allowed on Group RPCs and CheckUserStatus, rejected on GetUserDetails
         const prof = await rpc("GetUserProfile", { user_id: VALID_UUID_1 }, "group-service", GROUP_KEY);
         assert.equal(prof.profile.id, VALID_UUID_1);
 
         const batch = await rpc("GetUsersByIds", { user_ids: [VALID_UUID_1] }, "group-service", GROUP_KEY);
         assert.equal(batch.profiles.length, 1);
 
+        const groupStatus = await rpc("CheckUserStatus", { user_id: VALID_UUID_1 }, "group-service", GROUP_KEY);
+        assert.equal(groupStatus.exists, true);
+        assert.equal(groupStatus.active, true);
+
         await assert.rejects(
             () => rpc("GetUserDetails", { user_id: VALID_UUID_1 }, "group-service", GROUP_KEY),
             (e) => e.code === grpc.status.PERMISSION_DENIED
         );
-        // Match the production status wrapper. Group still cannot call GetUserDetails.
-        assert.equal((await rpc("CheckUserStatus", { user_id: VALID_UUID_1 }, "group-service", GROUP_KEY)).active, true);
+        await assert.rejects(
+            () => rpc("CheckUserStatus", { user_id: VALID_UUID_1 }, "group-service", MEDIA_KEY),
+            (e) => e.code === grpc.status.UNAUTHENTICATED
+        );
+        await assert.rejects(
+            () => rpc("CheckUserStatus", { user_id: VALID_UUID_1 }, "location-service", LOCATION_KEY),
+            (e) => e.code === grpc.status.UNAUTHENTICATED
+        );
+        await assert.rejects(
+            () => rpc("CheckUserStatus", { user_id: VALID_UUID_1 }, "unknown-service", GROUP_KEY),
+            (e) => e.code === grpc.status.UNAUTHENTICATED
+        );
 
         // Media allowed on Media RPCs, rejected on Group RPCs
         const details = await rpc("GetUserDetails", { user_id: VALID_UUID_1 }, "media-service", MEDIA_KEY);
@@ -494,6 +514,18 @@ test("Group and Media RPC authorization is strictly isolated in both directions 
         assert.equal((await rpc("CheckUserStatus", { user_id: VALID_UUID_1 }, "expense-service", expenseKey)).active, true);
         await assert.rejects(rpc("GetUserDetails", { user_id: VALID_UUID_1 }, "expense-service", expenseKey),
             { code: grpc.status.PERMISSION_DENIED });
+
+        // Payment allowed on CheckUserStatus ONLY, rejected on Group/Media RPCs and with wrong key
+        const paymentKey = process.env.PAYMENT_TO_AUTH_GRPC_KEY;
+        assert.equal((await rpc("CheckUserStatus", { user_id: VALID_UUID_1 }, "payment-service", paymentKey)).active, true);
+        await assert.rejects(rpc("GetUserDetails", { user_id: VALID_UUID_1 }, "payment-service", paymentKey),
+            { code: grpc.status.PERMISSION_DENIED });
+        await assert.rejects(rpc("GetUserProfile", { user_id: VALID_UUID_1 }, "payment-service", paymentKey),
+            { code: grpc.status.PERMISSION_DENIED });
+        await assert.rejects(rpc("GetUsersByIds", { user_ids: [VALID_UUID_1] }, "payment-service", paymentKey),
+            { code: grpc.status.PERMISSION_DENIED });
+        await assert.rejects(rpc("CheckUserStatus", { user_id: VALID_UUID_1 }, "payment-service", MEDIA_KEY),
+            { code: grpc.status.UNAUTHENTICATED });
         // Messaging allowed on GetUserDetails and CheckUserStatus ONLY, rejected on Group RPCs
         const msgDetails = await rpc("GetUserDetails", { user_id: VALID_UUID_1 }, "messaging-service", MESSAGING_KEY);
         assert.equal(msgDetails.user_id, VALID_UUID_1);
@@ -521,6 +553,8 @@ test("Group and Media RPC authorization is strictly isolated in both directions 
         process.env.MEDIA_TO_AUTH_GRPC_KEY = prevMedia;
         if (prevExpense === undefined) delete process.env.EXPENSE_TO_AUTH_GRPC_KEY;
         else process.env.EXPENSE_TO_AUTH_GRPC_KEY = prevExpense;
+        if (prevPayment === undefined) delete process.env.PAYMENT_TO_AUTH_GRPC_KEY;
+        else process.env.PAYMENT_TO_AUTH_GRPC_KEY = prevPayment;
         process.env.MESSAGING_TO_AUTH_GRPC_KEY = prevMessaging;
     }
 });
