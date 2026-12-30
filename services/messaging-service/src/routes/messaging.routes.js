@@ -1,27 +1,53 @@
 import { Router } from "express";
-import { authenticateUser as defaultAuthenticateUser } from "../middleware/auth.middleware.js";
+import { authenticateUser as defaultAuthenticateUser, createAuthenticateUser } from "../middleware/auth.middleware.js";
 import { createConversationControllers } from "../controllers/conversation.controller.js";
 import { createMessageControllers } from "../controllers/message.controller.js";
 import { createRateLimiter } from "../middleware/rateLimit.js";
+import { createRedisHttpRateLimiter } from "../socket/redisRateLimit.js";
 import { messagingService as defaultMessagingService } from "../services/messaging.service.js";
 
 export function createMessagingRouter(deps = {}) {
     const router = Router();
-    const authenticateUser = deps.authenticateUser ?? defaultAuthenticateUser;
+    const authenticateUser = deps.authenticateUser ?? (
+        deps.accountRevocation
+            ? createAuthenticateUser({ accountRevocation: deps.accountRevocation })
+            : defaultAuthenticateUser
+    );
     const service = deps.messagingService ?? defaultMessagingService;
+    const redisRuntime = deps.redisRuntime ?? null;
     const convCtrl = createConversationControllers(service);
     const msgCtrl = createMessageControllers(service);
 
-    const writeLimit = deps.writeLimit ?? createRateLimiter({
-        windowMs: 60 * 1000,
-        max: Number(process.env.MESSAGING_WRITE_RATE_LIMIT_MAX || 120),
-        message: "Too many write requests, please slow down"
-    });
-    const readLimit = deps.readLimit ?? createRateLimiter({
-        windowMs: 60 * 1000,
-        max: Number(process.env.MESSAGING_READ_RATE_LIMIT_MAX || 240),
-        message: "Too many requests, please slow down"
-    });
+    const writeLimit = deps.writeLimit ?? (redisRuntime
+        ? createRedisHttpRateLimiter({
+            redisClient: redisRuntime.cmdClient,
+            prefix: redisRuntime.prefix,
+            name: "write",
+            windowMs: 60 * 1000,
+            max: Number(process.env.MESSAGING_WRITE_RATE_LIMIT_MAX || 120),
+            message: "Too many write requests, please slow down",
+            failClosed: true
+        })
+        : createRateLimiter({
+            windowMs: 60 * 1000,
+            max: Number(process.env.MESSAGING_WRITE_RATE_LIMIT_MAX || 120),
+            message: "Too many write requests, please slow down"
+        }));
+    const readLimit = deps.readLimit ?? (redisRuntime
+        ? createRedisHttpRateLimiter({
+            redisClient: redisRuntime.cmdClient,
+            prefix: redisRuntime.prefix,
+            name: "read",
+            windowMs: 60 * 1000,
+            max: Number(process.env.MESSAGING_READ_RATE_LIMIT_MAX || 240),
+            message: "Too many requests, please slow down",
+            failClosed: true
+        })
+        : createRateLimiter({
+            windowMs: 60 * 1000,
+            max: Number(process.env.MESSAGING_READ_RATE_LIMIT_MAX || 240),
+            message: "Too many requests, please slow down"
+        }));
 
     router.use(authenticateUser);
 

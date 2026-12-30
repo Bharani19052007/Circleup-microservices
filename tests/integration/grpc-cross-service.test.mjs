@@ -111,7 +111,7 @@ test("gRPC Group -> Auth & Media & Location: TLS, service auth, allowlists, batc
                 }
             }
 
-            // Unauthorized caller RPC isolation: group-service calling Media-only GetUserDetails on Auth -> UNAUTHENTICATED
+            // Unauthorized caller RPC isolation: group-service calling Media-only GetUserDetails on Auth -> PERMISSION_DENIED
             const authPkg = grpc.loadPackageDefinition(protoLoader.loadSync("/app/proto/auth.proto", { keepCase: true, longs: String, enums: String, defaults: true, oneofs: true })).circleup.auth.v1;
             const authRaw = new authPkg.AuthService("auth-user-service:50051", grpc.credentials.createSsl(fs.readFileSync("/app/certs/circleup-ca.pem")));
             const grpAuthMeta = new grpc.Metadata();
@@ -152,7 +152,7 @@ test("gRPC Group -> Auth & Media & Location: TLS, service auth, allowlists, batc
     assert.equal(res.mediaInvalidUuid.statusCode, 400);
     assert.equal(res.locLiveExpiredJwt.statusCode, 401);
     assert.equal(res.locPinsExpiredJwt.statusCode, 401);
-    assert.equal(res.groupUnauthorizedAuthRpc.code, 16);
+    assert.equal(res.groupUnauthorizedAuthRpc.code, 7);
     assert.equal(res.wrongMediaKey.code, 16);
 });
 
@@ -183,7 +183,7 @@ test("gRPC Media -> Auth & Group and Location -> Group: TLS, auth, allowlists, a
                 out.groupExpiredJwt = { statusCode: err.statusCode, code: err.code };
             }
 
-            // Unauthorized RPC: media-service calling Group-only GetUserProfile on Auth -> UNAUTHENTICATED
+            // Unauthorized RPC: media-service calling Group-only GetUserProfile on Auth -> PERMISSION_DENIED
             const authPkg = grpc.loadPackageDefinition(protoLoader.loadSync("/app/src/proto/auth.proto", { keepCase: true, longs: String, enums: String, defaults: true, oneofs: true })).circleup.auth.v1;
             const authRaw = new authPkg.AuthService("auth-user-service:50051", grpc.credentials.createSsl(fs.readFileSync("/app/certs/circleup-ca.pem")));
             const medMeta = new grpc.Metadata();
@@ -204,7 +204,7 @@ test("gRPC Media -> Auth & Group and Location -> Group: TLS, auth, allowlists, a
     assert.equal(mediaRes.userDetails404.statusCode, 404);
     assert.equal(mediaRes.groupExists.exists, false);
     assert.equal(mediaRes.groupExpiredJwt.statusCode, 401);
-    assert.equal(mediaRes.mediaUnauthorizedAuthRpc.code, 16);
+    assert.equal(mediaRes.mediaUnauthorizedAuthRpc.code, 7);
 
     const locRes = await runInContainer("location-service", `
         import fs from "node:fs";
@@ -312,7 +312,7 @@ test("gRPC Auth -> Location: TLS, service auth acceptance, UUID/scope validation
     assert.equal(res.invalidUuid.code, "INVALID_USER_ID");
     assert.equal(res.validAuthScopeCheck.code, 3);
     assert.match(res.validAuthScopeCheck.details, /ALL_SESSIONS/i);
-    assert.equal(res.unauthorizedRpc.code, 16);
+    assert.equal(res.unauthorizedRpc.code, 7);
     assert.equal(res.wrongKey.code, 16);
 });
 
@@ -511,8 +511,8 @@ test("gRPC Messaging -> Auth & Group: TLS, directional service keys, RPC allowli
     assert.equal(res.authStatus.exists, false);
     assert.equal(res.authStatus.active, false);
     assert.equal(res.authDetails404.statusCode, 404);
-    assert.equal(res.authDeniedProfile.code, 16);
-    assert.equal(res.authDeniedBatch.code, 16);
+    assert.equal(res.authDeniedProfile.code, 7);
+    assert.equal(res.authDeniedBatch.code, 7);
     assert.equal(res.groupExists.exists, false);
     assert.equal(res.groupExpiredJwt.statusCode, 401);
     assert.equal(res.groupDenied_CheckGroupPermission.code, 7);

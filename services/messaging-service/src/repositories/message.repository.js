@@ -1,4 +1,4 @@
-import { getDbPool, runInTransaction as runInTx } from "../config/db.js";
+import { getDbPool, runInActorTransaction } from "../config/db.js";
 import { AppError, requireUuid } from "../utils/errors.js";
 
 const ALLOWED_MESSAGE_TYPES = new Set(["text", "media", "location", "system"]);
@@ -60,7 +60,7 @@ export async function sendMessage(
     }
 
     try {
-        return await runInTx(db, async (client) => {
+        return await runInActorTransaction(sid, db, async (client) => {
             const res = await client.query(
                 `
                 SELECT *
@@ -131,92 +131,94 @@ export async function listMessages(
 
     const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), MAX_PAGE_LIMIT);
 
-    const participantRes = await db.query(
-        `
-        SELECT cp.is_active, COALESCE(ucs.cleared_before_seq, 0) AS cleared_before_seq
-        FROM messaging_service.conversation_participants cp
-        LEFT JOIN messaging_service.user_conversation_state ucs
-            ON ucs.conversation_id = cp.conversation_id AND ucs.user_id = cp.user_id
-        WHERE cp.conversation_id = $1 AND cp.user_id = $2
-        `,
-        [cid, uid]
-    );
-
-    const part = participantRes.rows[0];
-    if (!part || part.is_active !== true) {
-        throw new AppError(403, "FORBIDDEN_PARTICIPANT", "User is not an active participant in this conversation");
-    }
-
-    const clearedBeforeSeq = Number(part.cleared_before_seq || 0);
-
-    if (afterSeq !== null && afterSeq !== undefined) {
-        const parsedAfter = Number(afterSeq);
-        if (!Number.isInteger(parsedAfter) || parsedAfter < 0) {
-            throw new AppError(400, "INVALID_CURSOR", "afterSeq must be a non-negative integer");
-        }
-        const effectiveFloor = Math.max(clearedBeforeSeq, parsedAfter);
-        const res = await db.query(
+    return runInActorTransaction(uid, db, async (client) => {
+        const participantRes = await client.query(
             `
-            SELECT *
-            FROM messaging_service.messages
-            WHERE conversation_id = $1
-              AND seq > $2
-            ORDER BY seq ASC
-            LIMIT $3
+            SELECT cp.is_active, COALESCE(ucs.cleared_before_seq, 0) AS cleared_before_seq
+            FROM messaging_service.conversation_participants cp
+            LEFT JOIN messaging_service.user_conversation_state ucs
+                ON ucs.conversation_id = cp.conversation_id AND ucs.user_id = cp.user_id
+            WHERE cp.conversation_id = $1 AND cp.user_id = $2
             `,
-            [cid, effectiveFloor, safeLimit + 1]
+            [cid, uid]
         );
 
-        const hasMore = res.rows.length > safeLimit;
-        const rows = hasMore ? res.rows.slice(0, safeLimit) : res.rows;
+        const part = participantRes.rows[0];
+        if (!part || part.is_active !== true) {
+            throw new AppError(403, "FORBIDDEN_PARTICIPANT", "User is not an active participant in this conversation");
+        }
+
+        const clearedBeforeSeq = Number(part.cleared_before_seq || 0);
+
+        if (afterSeq !== null && afterSeq !== undefined) {
+            const parsedAfter = Number(afterSeq);
+            if (!Number.isInteger(parsedAfter) || parsedAfter < 0) {
+                throw new AppError(400, "INVALID_CURSOR", "afterSeq must be a non-negative integer");
+            }
+            const effectiveFloor = Math.max(clearedBeforeSeq, parsedAfter);
+            const res = await client.query(
+                `
+                SELECT *
+                FROM messaging_service.messages
+                WHERE conversation_id = $1
+                  AND seq > $2
+                ORDER BY seq ASC
+                LIMIT $3
+                `,
+                [cid, effectiveFloor, safeLimit + 1]
+            );
+
+            const hasMore = res.rows.length > safeLimit;
+            const rows = hasMore ? res.rows.slice(0, safeLimit) : res.rows;
+            return {
+                messages: rows.map(mapMessageRow),
+                hasMore,
+                nextCursorSeq: rows.length ? Number(rows[rows.length - 1].seq) : null
+            };
+        }
+
+        let rowsRes;
+        if (beforeSeq !== null && beforeSeq !== undefined) {
+            const parsedBefore = Number(beforeSeq);
+            if (!Number.isInteger(parsedBefore) || parsedBefore <= 0) {
+                throw new AppError(400, "INVALID_CURSOR", "beforeSeq must be a positive integer");
+            }
+            rowsRes = await client.query(
+                `
+                SELECT *
+                FROM messaging_service.messages
+                WHERE conversation_id = $1
+                  AND seq > $2
+                  AND seq < $3
+                ORDER BY seq DESC
+                LIMIT $4
+                `,
+                [cid, clearedBeforeSeq, parsedBefore, safeLimit + 1]
+            );
+        } else {
+            rowsRes = await client.query(
+                `
+                SELECT *
+                FROM messaging_service.messages
+                WHERE conversation_id = $1
+                  AND seq > $2
+                ORDER BY seq DESC
+                LIMIT $3
+                `,
+                [cid, clearedBeforeSeq, safeLimit + 1]
+            );
+        }
+
+        const hasMore = rowsRes.rows.length > safeLimit;
+        const slicedDesc = hasMore ? rowsRes.rows.slice(0, safeLimit) : rowsRes.rows;
+        const chronological = slicedDesc.slice().reverse().map(mapMessageRow);
+
         return {
-            messages: rows.map(mapMessageRow),
+            messages: chronological,
             hasMore,
-            nextCursorSeq: rows.length ? Number(rows[rows.length - 1].seq) : null
+            nextCursorSeq: chronological.length ? chronological[0].seq : null
         };
-    }
-
-    let rowsRes;
-    if (beforeSeq !== null && beforeSeq !== undefined) {
-        const parsedBefore = Number(beforeSeq);
-        if (!Number.isInteger(parsedBefore) || parsedBefore <= 0) {
-            throw new AppError(400, "INVALID_CURSOR", "beforeSeq must be a positive integer");
-        }
-        rowsRes = await db.query(
-            `
-            SELECT *
-            FROM messaging_service.messages
-            WHERE conversation_id = $1
-              AND seq > $2
-              AND seq < $3
-            ORDER BY seq DESC
-            LIMIT $4
-            `,
-            [cid, clearedBeforeSeq, parsedBefore, safeLimit + 1]
-        );
-    } else {
-        rowsRes = await db.query(
-            `
-            SELECT *
-            FROM messaging_service.messages
-            WHERE conversation_id = $1
-              AND seq > $2
-            ORDER BY seq DESC
-            LIMIT $3
-            `,
-            [cid, clearedBeforeSeq, safeLimit + 1]
-        );
-    }
-
-    const hasMore = rowsRes.rows.length > safeLimit;
-    const slicedDesc = hasMore ? rowsRes.rows.slice(0, safeLimit) : rowsRes.rows;
-    const chronological = slicedDesc.slice().reverse().map(mapMessageRow);
-
-    return {
-        messages: chronological,
-        hasMore,
-        nextCursorSeq: chronological.length ? chronological[0].seq : null
-    };
+    });
 }
 
 /**
@@ -230,7 +232,7 @@ export async function editMessage({ messageId, senderId, body }, db = null) {
         throw new AppError(400, "INVALID_MESSAGE_BODY", `Message body must be 1-${MAX_BODY_LENGTH} characters`);
     }
 
-    return runInTx(db, async (client) => {
+    return runInActorTransaction(sid, db, async (client) => {
         const existingRes = await client.query(
             `SELECT * FROM messaging_service.messages WHERE id = $1 FOR UPDATE`,
             [mid]
@@ -280,7 +282,7 @@ export async function softDeleteMessage({ messageId, actorId, allowAnySender = f
     const mid = requireUuid(messageId, "messageId");
     const aid = requireUuid(actorId, "actorId");
 
-    return runInTx(db, async (client) => {
+    return runInActorTransaction(aid, db, async (client) => {
         const existingRes = await client.query(
             `SELECT * FROM messaging_service.messages WHERE id = $1 FOR UPDATE`,
             [mid]
@@ -326,12 +328,13 @@ export async function softDeleteMessage({ messageId, actorId, allowAnySender = f
     });
 }
 
-export async function getMessageById(messageId, db = getDbPool()) {
+export async function getMessageById(messageId, db = getDbPool(), options = {}) {
     const mid = requireUuid(messageId, "messageId");
-    const res = await db.query(
-        `SELECT * FROM messaging_service.messages WHERE id = $1`,
-        [mid]
-    );
+    const actorId = options?.actorId ?? null;
+    const sql = `SELECT * FROM messaging_service.messages WHERE id = $1`;
+    const res = actorId
+        ? await runInActorTransaction(actorId, db, (client) => client.query(sql, [mid]))
+        : await db.query(sql, [mid]);
     return res.rows[0] ? mapMessageRow(res.rows[0]) : null;
 }
 

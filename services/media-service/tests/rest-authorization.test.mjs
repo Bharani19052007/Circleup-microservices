@@ -13,11 +13,11 @@ process.env.NODE_ENV = "test";
 process.env.SUPABASE_URL ||= "https://example.supabase.co";
 process.env.SUPABASE_SECRET_KEY ||= "sb_secret_test_placeholder";
 
-const { createApp } = await import(`${SERVICE_DIR}/src/app.js`);
-const { createAuthenticateUser } = await import(`${SERVICE_DIR}/src/middleware/auth.middleware.js`);
-const { createMediaAuthorization } = await import(`${SERVICE_DIR}/src/middleware/authorization.middleware.js`);
-const { createMediaControllers } = await import(`${SERVICE_DIR}/src/controllers/mediaController.js`);
-const { AppError } = await import(`${SERVICE_DIR}/src/utils/grpcUtils.js`);
+const { createApp } = await import(`../src/app.js`);
+const { createAuthenticateUser } = await import(`../src/middleware/auth.middleware.js`);
+const { createMediaAuthorization } = await import(`../src/middleware/authorization.middleware.js`);
+const { createMediaControllers } = await import(`../src/controllers/mediaController.js`);
+const { AppError } = await import(`../src/utils/grpcUtils.js`);
 
 const USER_A = "11111111-1111-4111-8111-111111111111";
 const USER_B = "22222222-2222-4222-8222-222222222222";

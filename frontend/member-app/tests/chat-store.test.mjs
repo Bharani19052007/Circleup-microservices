@@ -136,3 +136,13 @@ test("chatStore supports failed rollback/retry and monotonic delivery/read water
   assert.deepEqual(store.getState().messagesByChat, {});
   assert.equal(store.getState().connectionStatus, "disconnected");
 });
+
+test("conversation previews cannot advance the reconnect cursor past loaded history", () => {
+  const store = createChatStore();
+  const chat = store.getState();
+  chat.setConversations([{ id: CONV_GRP, type: "group", last_message_seq: 3 }]);
+  chat.mergeMessages(CONV_GRP, [{ id: "m2", seq: 2, sender_id: PEER }]);
+  chat.upsertConversation({ id: CONV_GRP, type: "group", last_message_seq: 4 });
+  assert.equal(store.getState().maxSeqByChat[CONV_GRP], 2);
+  assert.equal(store.getState().conversationsById[CONV_GRP].lastMessageSeq, 4);
+});

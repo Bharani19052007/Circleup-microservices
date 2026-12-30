@@ -11,8 +11,10 @@ import {
     stopGrpcServer
 } from "./grpc/grpc.server.js";
 import { closeLocationClient } from "./grpc/location.client.js";
-import { closeAuthClient } from "./grpc/auth.client.js";
+import { closeAuthClient, checkUserStatus } from "./grpc/auth.client.js";
 import { closeMediaClient } from "./grpc/media.client.js";
+import db from "./config/supabase.js";
+import { createLifecycleHandler, createSupabaseLifecycleStore, getActiveLifecycleHandler, setActiveLifecycleHandler } from "./calls/lifecycle.js";
 
 
 // ==========================================
@@ -40,6 +42,15 @@ async function startServers() {
         PORT > 65535
     ) {
         throw new Error("Invalid REST server port");
+    }
+
+    // Ensure NotifyAccountLifecycle stays durable even if LiveKit calling is disabled.
+    if (!getActiveLifecycleHandler()) {
+        setActiveLifecycleHandler(createLifecycleHandler({
+            lifecycleStore: createSupabaseLifecycleStore(db),
+            statusOf: checkUserStatus,
+            evictUserCalls: async () => {}
+        }));
     }
 
     // Start gRPC server

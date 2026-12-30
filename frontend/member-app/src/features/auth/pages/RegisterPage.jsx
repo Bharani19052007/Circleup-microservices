@@ -5,6 +5,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { CheckCircle2, Eye, EyeOff, Loader2, UserPlus } from "lucide-react";
 import { AuthLayout } from "../../../layouts/AuthLayout";
 import { Button } from "../../../components/Button";
+import { ContinueWithGoogleButton } from "../components/ContinueWithGoogleButton";
 import { registerSchema } from "../../../lib/validators";
 import { authService } from "../../../services/authService";
 import { useAuthStore } from "../../../store/authStore";
@@ -145,6 +146,14 @@ export function RegisterPage() {
             {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
             {isSubmitting ? "Creating account..." : "Create account"}
           </Button>
+
+          <div className="flex items-center gap-3 py-1">
+            <span className="h-px flex-1 bg-[var(--cu-border)]" />
+            <span className="text-xs font-medium text-[var(--cu-text-subtle)]">or continue with</span>
+            <span className="h-px flex-1 bg-[var(--cu-border)]" />
+          </div>
+
+          <ContinueWithGoogleButton nextPath="/app" onError={setServerError} />
 
           <p className="pt-2 text-center text-sm text-[var(--cu-text-muted)]">
             Already have an account?{" "}

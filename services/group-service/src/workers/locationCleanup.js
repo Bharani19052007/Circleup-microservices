@@ -6,6 +6,7 @@ import { deleteGroupLocationData, stopMemberLocation, closeLocationClient } from
 import { assertDistinctHexKey } from '../grpc/grpc.keys.js';
 
 const SUPPORTED_OPERATIONS = new Set(['StopMemberLocation', 'DeleteGroupLocationData']);
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function isMissingRpcError(error) {
     return error?.code === 'PGRST202' || error?.code === '42883';
@@ -43,11 +44,45 @@ export async function processCleanupJob(job, deps = {}) {
             return status;
         }
     }
+    if (job.operation === 'StopMemberLocation') {
+        const rawMembershipId = typeof job?.membership_id === 'string' ? job.membership_id.trim() : '';
+        const isInvalidMembershipId = Boolean(rawMembershipId) && !UUID_REGEX.test(rawMembershipId);
+        if (!rawMembershipId || isInvalidMembershipId) {
+            const reason = !rawMembershipId ? 'missing_membership_id' : 'invalid_membership_id';
+            logger.warn(`Invalid membership_id (${reason}) for StopMemberLocation job`, job?.id);
+            try {
+                const reviewed = await rpcFn('review_location_cleanup', {
+                    p_id: job.id,
+                    p_lease: job.lease_token,
+                    p_reason: reason
+                });
+                const status = reviewed ? 'review' : 'lease lost';
+                logger.log(job.id, status);
+                return status;
+            } catch (err) {
+                if (!isMissingRpcError(err)) {
+                    throw err;
+                }
+                logger.warn('review_location_cleanup RPC not installed; apply migration 015_location_cleanup_review.sql');
+                const saved = await rpcFn('finish_location_cleanup', {
+                    p_id: job.id,
+                    p_lease: job.lease_token,
+                    p_ok: false
+                });
+                const status = !saved ? 'lease lost' : job.attempts >= 8 ? 'failed' : 'retry scheduled';
+                logger.log(job.id, status);
+                return status;
+            }
+        }
+    }
+
     let ok = false;
     try {
         let result;
         if (job.operation === 'StopMemberLocation') {
-            result = await stopMember(job.group_id, job.user_id);
+            result = await stopMember(job.group_id, job.user_id, {
+                membershipId: job.membership_id
+            });
         } else {
             result = await deleteGroup(job.group_id);
         }

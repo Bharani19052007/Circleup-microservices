@@ -13,6 +13,11 @@ import {
     suspendAccount,
     reactivateAccount
 } from "../services/auth.service.js";
+import {
+    getOAuthPublicConfig,
+    completeGoogleOAuthLogin,
+    extractAuthProviders
+} from "../services/oauth.service.js";
 import { AppError } from "../utils/errors.js";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -140,10 +145,15 @@ const getUserProfileController = async (req, res) => {
     try {
         const userId = req.user.id;
         const data = await getUserProfile(userId);
+        const authProviders = extractAuthProviders(req.user);
         return res.status(200).json({
             success: true,
             message: "User profile fetched successfully",
-            data
+            data: {
+                ...data,
+                auth_providers: authProviders,
+                has_password: authProviders.includes("email")
+            }
         });
     } catch (error) {
         return handleAccountActionError(res, "Get Profile Error", error, "Internal server error");
@@ -234,6 +244,14 @@ const changePasswordController = async (req, res) => {
         }
         const { current_password, new_password } = req.body;
         const userEmail = req.user.email;
+        const authProviders = extractAuthProviders(req.user);
+        if (authProviders.length > 0 && !authProviders.includes("email")) {
+            return res.status(400).json({
+                success: false,
+                code: "PASSWORD_LOGIN_NOT_ENABLED",
+                message: "Password changes are not available for Google-only accounts. Manage your password in your Google Account."
+            });
+        }
         if (typeof current_password !== "string" || !current_password || !isValidPasswordString(new_password, 1)) {
             return res.status(400).json({
                 success: false,
@@ -382,6 +400,40 @@ const reactivateAccountController = async (req, res) => {
     }
 };
 
+const getOAuthConfigController = async (req, res) => {
+    try {
+        const redirectTo = typeof req.query?.redirect_to === "string" ? req.query.redirect_to : undefined;
+        const data = await getOAuthPublicConfig({ redirectTo });
+        return res.status(200).json({
+            success: true,
+            data
+        });
+    } catch (error) {
+        return handleAccountActionError(res, "OAuth Config Error", error, "Unable to load OAuth configuration");
+    }
+};
+
+const completeOAuthController = async (req, res) => {
+    try {
+        const authHeader = req.headers.authorization;
+        if (!authHeader || !authHeader.startsWith("Bearer ")) {
+            return res.status(401).json({
+                success: false,
+                message: "Invalid Authorization Token"
+            });
+        }
+        const token = authHeader.slice(7).trim();
+        const data = await completeGoogleOAuthLogin(token);
+        return res.status(200).json({
+            success: true,
+            message: data.is_new_user ? "Google account provisioned" : "Signed in with Google",
+            data
+        });
+    } catch (error) {
+        return handleAccountActionError(res, "OAuth Complete Error", error, "Google authentication failed");
+    }
+};
+
 export {
     register,
     login,
@@ -394,5 +446,7 @@ export {
     resetPasswordController,
     deleteAccountController,
     suspendAccountController,
-    reactivateAccountController
+    reactivateAccountController,
+    getOAuthConfigController,
+    completeOAuthController
 };

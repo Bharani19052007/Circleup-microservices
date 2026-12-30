@@ -1,5 +1,6 @@
 import grpc from '@grpc/grpc-js'
 import { checkMembership } from '../grpc/group.client.js'
+import { isValidUuid, normalizeUuid } from '../utils/grpcUtils.js'
 
 export const authorizeGroupMember = async (req, res, next) => {
     try {
@@ -33,7 +34,19 @@ export const authorizeGroupMember = async (req, res, next) => {
             })
         }
 
+        const membershipId = isValidUuid(response.membership_id)
+            ? normalizeUuid(response.membership_id)
+            : null
+        const enforceGeneration =
+            (process.env.LOCATION_ENFORCE_MEMBERSHIP_GENERATION ?? '').trim().toLowerCase() === 'true'
+        if (enforceGeneration && !membershipId) {
+            return res.status(503).json({
+                message: 'Membership generation verification unavailable'
+            })
+        }
+
         req.groupRole = response.role
+        req.membershipId = membershipId
 
         next()
 

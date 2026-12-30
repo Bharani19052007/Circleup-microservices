@@ -31,6 +31,14 @@ service GroupService {
     // 6. Get group rules
     rpc GetGroupRules (GetGroupRulesRequest)
         returns (GetGroupRulesResponse);
+
+    // 7. Notify group service of account lifecycle transitions (auth-user-service only, no user JWT)
+    rpc NotifyAccountLifecycle (NotifyAccountLifecycleRequest)
+        returns (NotifyAccountLifecycleResponse);
+
+    // 8. Batch check group memberships for split participants (expense-service only, caller JWT required)
+    rpc CheckGroupMemberships (CheckGroupMembershipsRequest)
+        returns (CheckGroupMembershipsResponse);
 }
 
 
@@ -59,6 +67,7 @@ message CheckMembershipRequest {
 message CheckMembershipResponse {
     bool is_member = 1;
     string role = 2;
+    optional string membership_id = 3;
 }
 
 
@@ -125,4 +134,51 @@ message GetGroupRulesResponse {
     optional uint64 max_image_bytes = 2;
     optional uint64 limit_bytes = 3;
     map<string, bool> features = 4;
+}
+
+
+// ==========================================
+// 7. NOTIFY ACCOUNT LIFECYCLE
+// ==========================================
+
+enum AccountLifecycleStatus {
+    ACCOUNT_LIFECYCLE_STATUS_UNSPECIFIED = 0;
+    ACTIVE = 1;
+    SUSPENDED = 2;
+    DELETED = 3;
+}
+
+message NotifyAccountLifecycleRequest {
+    string event_id = 1;
+    string user_id = 2;
+    AccountLifecycleStatus status = 3;
+    uint64 account_version = 4;
+    string occurred_at = 5;
+}
+
+message NotifyAccountLifecycleResponse {
+    bool accepted = 1;
+    bool duplicate = 2;
+    bool stale = 3;
+}
+
+
+// ==========================================
+// 8. CHECK GROUP MEMBERSHIPS (BATCH)
+// ==========================================
+
+message CheckGroupMembershipsRequest {
+    string group_id = 1;
+    string user_id = 2;
+    repeated string member_ids = 3;
+}
+
+message GroupMembershipResult {
+    string user_id = 1;
+    bool is_member = 2;
+    string role = 3;
+}
+
+message CheckGroupMembershipsResponse {
+    repeated GroupMembershipResult results = 1;
 }

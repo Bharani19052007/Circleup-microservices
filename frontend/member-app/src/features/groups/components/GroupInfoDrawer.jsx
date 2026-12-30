@@ -14,6 +14,7 @@ import {
   Loader2,
   Ban,
   HardDrive,
+  ReceiptIndianRupee,
 } from "lucide-react";
 import { Avatar } from "../../../components/Avatar";
 import { Button } from "../../../components/Button";
@@ -23,7 +24,7 @@ import { invitationSchema } from "../../../lib/validators";
 import { useUiStore } from "../../../store/uiStore";
 import { extractApiError, formatBytes } from "../../../lib/utils";
 
-export function GroupInfoDrawer({ group, currentUserId, onGroupRemoved }) {
+export function GroupInfoDrawer({ group, currentUserId, onGroupRemoved, onOpenExpensesTab }) {
   const queryClient = useQueryClient();
   const pushToast = useUiStore((s) => s.pushToast);
 
@@ -180,6 +181,21 @@ export function GroupInfoDrawer({ group, currentUserId, onGroupRemoved }) {
 
   return (
     <div className="cu-scroll flex-1 space-y-5 overflow-y-auto p-4">
+      {onOpenExpensesTab && (
+        <div className="grid grid-cols-2 gap-1 rounded-xl border border-[var(--cu-border)] bg-[var(--cu-surface-elevated)] p-1 text-xs">
+          <div className="rounded-lg bg-[var(--cu-accent)] px-3 py-1.5 text-center font-semibold text-white">
+            Info &amp; Members
+          </div>
+          <button
+            type="button"
+            onClick={onOpenExpensesTab}
+            className="inline-flex items-center justify-center gap-1 rounded-lg px-3 py-1.5 font-medium text-[var(--cu-text-muted)] transition hover:bg-[var(--cu-surface-hover)] hover:text-[var(--cu-text)] cursor-pointer"
+          >
+            <ReceiptIndianRupee className="h-3.5 w-3.5" />
+            Expenses
+          </button>
+        </div>
+      )}
       {/* Group overview */}
       <div className="flex flex-col items-center rounded-2xl border border-[var(--cu-border)] bg-[var(--cu-surface-elevated)] p-4 text-center">
         <Avatar name={group.name} isGroup size="xl" />

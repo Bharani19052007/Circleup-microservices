@@ -1,0 +1,35 @@
+syntax = "proto3";
+
+package circleup.messaging.v1;
+
+// ==========================================
+// MESSAGING SERVICE (Internal Auth-to-Messaging Revocation)
+// ==========================================
+
+service MessagingService {
+    // Service-only (no user JWT). Restricted strictly to auth-user-service
+    // authenticating with AUTH_TO_MESSAGING_GRPC_KEY over one-way TLS.
+    rpc NotifyAccountLifecycle (NotifyAccountLifecycleRequest)
+        returns (NotifyAccountLifecycleResponse);
+}
+
+enum AccountLifecycleStatus {
+    ACCOUNT_LIFECYCLE_STATUS_UNSPECIFIED = 0;
+    ACTIVE = 1;
+    SUSPENDED = 2;
+    DELETED = 3;
+}
+
+message NotifyAccountLifecycleRequest {
+    string event_id = 1;
+    string user_id = 2;
+    AccountLifecycleStatus status = 3;
+    uint64 account_version = 4;
+    string occurred_at = 5;
+}
+
+message NotifyAccountLifecycleResponse {
+    bool accepted = 1;
+    bool duplicate = 2;
+    bool stale = 3;
+}

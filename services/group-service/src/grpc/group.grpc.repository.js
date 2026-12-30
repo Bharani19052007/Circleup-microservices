@@ -74,3 +74,10 @@ export async function getGroupRules(groupId, userId) {
     if (error) throw error;
     return data;
 }
+
+export async function findGroupMembershipsByIds(groupId, ids) {
+    const { data, error } = await supabase.from("group_members")
+        .select("user_id, role").eq("group_id", groupId).in("user_id", ids);
+    if (error) throw error;
+    return data;
+}

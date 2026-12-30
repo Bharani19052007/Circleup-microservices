@@ -1,4 +1,4 @@
-import { getDbPool, runInTransaction as runInTx } from "../config/db.js";
+import { getDbPool, runInActorTransaction } from "../config/db.js";
 import { AppError, buildDirectPairKey, normalizeUuid, requireUuid } from "../utils/errors.js";
 
 const MAX_CONVERSATIONS_LIMIT = 100;
@@ -11,7 +11,7 @@ export async function createOrGetDirectConversation({ userAId, userBId }, db = n
     const b = requireUuid(userBId, "userBId");
     const pairKey = buildDirectPairKey(a, b);
 
-    return runInTx(db, async (client) => {
+    return runInActorTransaction(a, db, async (client) => {
         let created = false;
         const insertRes = await client.query(
             `
@@ -68,11 +68,12 @@ export async function createOrGetDirectConversation({ userAId, userBId }, db = n
  * Create or sync a group conversation backed by Group Service group_id.
  */
 export async function createOrGetGroupConversation(
-    { groupId, title = null, avatarUrl = null, createdBy, participantIds = [] },
+    { groupId, title = null, avatarUrl = null, createdBy, actorId = createdBy, participantIds = [] },
     db = null
 ) {
     const gid = requireUuid(groupId, "groupId");
     const creator = requireUuid(createdBy, "createdBy");
+    const effectiveActor = requireUuid(actorId, "actorId");
     const cleanTitle = typeof title === "string" && title.trim() ? title.trim().slice(0, 120) : null;
     const cleanAvatar = typeof avatarUrl === "string" && avatarUrl.trim() ? avatarUrl.trim() : null;
 
@@ -81,7 +82,7 @@ export async function createOrGetGroupConversation(
         uniqueMembers.add(requireUuid(pid, "participantId"));
     }
 
-    return runInTx(db, async (client) => {
+    return runInActorTransaction(effectiveActor, db, async (client) => {
         const res = await client.query(
             `
             INSERT INTO messaging_service.conversations (type, group_id, title, avatar_url, created_by)
@@ -127,16 +128,51 @@ export async function createOrGetGroupConversation(
 }
 
 /**
- * Add or re-activate a participant inside an existing conversation.
+ * Sync or create a group conversation via migration 003's SECURITY DEFINER helper
+ * after Group Service CheckMembership has already been verified for userId.
  */
-export async function upsertParticipant({ conversationId, userId, role = "member" }, db = null) {
-    const cid = requireUuid(conversationId, "conversationId");
+export async function syncVerifiedGroupConversation(
+    { groupId, title = null, avatarUrl = null, userId, role = "member" },
+    db = null
+) {
+    const gid = requireUuid(groupId, "groupId");
     const uid = requireUuid(userId, "userId");
     if (!["member", "owner"].includes(role)) {
         throw new AppError(400, "INVALID_ARGUMENT", "Role must be member or owner");
     }
+    const cleanTitle = typeof title === "string" && title.trim() ? title.trim().slice(0, 120) : null;
+    const cleanAvatar = typeof avatarUrl === "string" && avatarUrl.trim() ? avatarUrl.trim() : null;
 
-    return runInTx(db, async (client) => {
+    return runInActorTransaction(uid, db, async (client) => {
+        const res = await client.query(
+            `SELECT * FROM messaging_service.sync_verified_group_conversation($1, $2, $3, $4)`,
+            [gid, cleanTitle, cleanAvatar, role]
+        );
+        const row = res.rows[0];
+        const createdAtMs = row?.created_at ? new Date(row.created_at).getTime() : NaN;
+        const updatedAtMs = row?.updated_at ? new Date(row.updated_at).getTime() : NaN;
+        const created = Boolean(
+            row &&
+            row.created_by === uid &&
+            Number.isFinite(createdAtMs) &&
+            createdAtMs === updatedAtMs
+        );
+        return { conversation: row, created };
+    });
+}
+
+/**
+ * Add or re-activate a participant inside an existing conversation.
+ */
+export async function upsertParticipant({ conversationId, userId, role = "member", actorId = userId }, db = null) {
+    const cid = requireUuid(conversationId, "conversationId");
+    const uid = requireUuid(userId, "userId");
+    const effectiveActor = requireUuid(actorId, "actorId");
+    if (!["member", "owner"].includes(role)) {
+        throw new AppError(400, "INVALID_ARGUMENT", "Role must be member or owner");
+    }
+
+    return runInActorTransaction(effectiveActor, db, async (client) => {
         const res = await client.query(
             `
             INSERT INTO messaging_service.conversation_participants (conversation_id, user_id, role, is_active, left_at)
@@ -164,32 +200,36 @@ export async function upsertParticipant({ conversationId, userId, role = "member
 /**
  * Soft-remove a participant from future conversation reads/writes.
  */
-export async function deactivateParticipant({ conversationId, userId }, db = getDbPool()) {
+export async function deactivateParticipant({ conversationId, userId, actorId = userId }, db = getDbPool()) {
     const cid = requireUuid(conversationId, "conversationId");
     const uid = requireUuid(userId, "userId");
+    const effectiveActor = requireUuid(actorId, "actorId");
 
-    const res = await db.query(
-        `
-        UPDATE messaging_service.conversation_participants
-        SET is_active = FALSE, left_at = NOW()
-        WHERE conversation_id = $1 AND user_id = $2 AND is_active = TRUE
-        RETURNING *
-        `,
-        [cid, uid]
-    );
+    return runInActorTransaction(effectiveActor, db, async (client) => {
+        const res = await client.query(
+            `
+            UPDATE messaging_service.conversation_participants
+            SET is_active = FALSE, left_at = NOW()
+            WHERE conversation_id = $1 AND user_id = $2 AND is_active = TRUE
+            RETURNING *
+            `,
+            [cid, uid]
+        );
 
-    return res.rows[0] ?? null;
+        return res.rows[0] ?? null;
+    });
 }
 
 /**
- * Fetch raw conversation row by ID (used internally prior to authorization checks).
+ * Fetch raw conversation row by ID (scoped to actorId when supplied).
  */
-export async function getConversationById(conversationId, db = getDbPool()) {
+export async function getConversationById(conversationId, db = getDbPool(), options = {}) {
     const cid = requireUuid(conversationId, "conversationId");
-    const res = await db.query(
-        `SELECT * FROM messaging_service.conversations WHERE id = $1`,
-        [cid]
-    );
+    const actorId = options?.actorId ?? null;
+    const sql = `SELECT * FROM messaging_service.conversations WHERE id = $1`;
+    const res = actorId
+        ? await runInActorTransaction(actorId, db, (client) => client.query(sql, [cid]))
+        : await db.query(sql, [cid]);
     return res.rows[0] ?? null;
 }
 
@@ -200,28 +240,30 @@ export async function getConversationForParticipant({ conversationId, userId }, 
     const cid = requireUuid(conversationId, "conversationId");
     const uid = requireUuid(userId, "userId");
 
-    const res = await db.query(
-        `
-        SELECT
-            c.*,
-            cp.role AS participant_role,
-            cp.muted_until,
-            COALESCE(ucs.unread_count, 0) AS unread_count,
-            COALESCE(ucs.last_delivered_seq, 0) AS last_delivered_seq,
-            COALESCE(ucs.last_read_seq, 0) AS last_read_seq,
-            ucs.pinned_at,
-            ucs.archived_at
-        FROM messaging_service.conversations c
-        INNER JOIN messaging_service.conversation_participants cp
-            ON cp.conversation_id = c.id AND cp.user_id = $2 AND cp.is_active = TRUE
-        LEFT JOIN messaging_service.user_conversation_state ucs
-            ON ucs.conversation_id = c.id AND ucs.user_id = $2
-        WHERE c.id = $1
-        `,
-        [cid, uid]
-    );
+    return runInActorTransaction(uid, db, async (client) => {
+        const res = await client.query(
+            `
+            SELECT
+                c.*,
+                cp.role AS participant_role,
+                cp.muted_until,
+                COALESCE(ucs.unread_count, 0) AS unread_count,
+                COALESCE(ucs.last_delivered_seq, 0) AS last_delivered_seq,
+                COALESCE(ucs.last_read_seq, 0) AS last_read_seq,
+                ucs.pinned_at,
+                ucs.archived_at
+            FROM messaging_service.conversations c
+            INNER JOIN messaging_service.conversation_participants cp
+                ON cp.conversation_id = c.id AND cp.user_id = $2 AND cp.is_active = TRUE
+            LEFT JOIN messaging_service.user_conversation_state ucs
+                ON ucs.conversation_id = c.id AND ucs.user_id = $2
+            WHERE c.id = $1
+            `,
+            [cid, uid]
+        );
 
-    return res.rows[0] ?? null;
+        return res.rows[0] ?? null;
+    });
 }
 
 /**
@@ -259,7 +301,7 @@ export async function listUserConversations(
 
     params.push(safeLimit + 1);
 
-    const res = await db.query(
+    const res = await runInActorTransaction(uid, db, (client) => client.query(
         `
         SELECT
             c.*,
@@ -284,7 +326,7 @@ export async function listUserConversations(
         LIMIT $${params.length}
         `,
         params
-    );
+    ));
 
     const hasMore = res.rows.length > safeLimit;
     const conversations = hasMore ? res.rows.slice(0, safeLimit) : res.rows;
@@ -312,7 +354,7 @@ export async function updateUserConversationState(
     const cid = requireUuid(conversationId, "conversationId");
     const uid = requireUuid(userId, "userId");
 
-    return runInTx(db, async (client) => {
+    return runInActorTransaction(uid, db, async (client) => {
         const partRes = await client.query(
             `
             SELECT 1
@@ -371,16 +413,17 @@ export async function updateUserConversationState(
 /**
  * List normalized UUIDs of all active participants in a conversation.
  */
-export async function listActiveParticipantIds(conversationId, db = getDbPool()) {
+export async function listActiveParticipantIds(conversationId, db = getDbPool(), options = {}) {
     const cid = requireUuid(conversationId, "conversationId");
-    const res = await db.query(
-        `
+    const actorId = options?.actorId ?? null;
+    const sql = `
         SELECT user_id
         FROM messaging_service.conversation_participants
         WHERE conversation_id = $1 AND is_active = TRUE
-        `,
-        [cid]
-    );
+        `;
+    const res = actorId
+        ? await runInActorTransaction(actorId, db, (client) => client.query(sql, [cid]))
+        : await db.query(sql, [cid]);
     return res.rows.map((row) => normalizeUuid(row.user_id));
 }
 
@@ -389,7 +432,7 @@ export async function listActiveParticipantIds(conversationId, db = getDbPool())
  */
 export async function listConversationPeerIds(userId, db = getDbPool()) {
     const uid = requireUuid(userId, "userId");
-    const res = await db.query(
+    const res = await runInActorTransaction(uid, db, (client) => client.query(
         `
         SELECT DISTINCT cp2.user_id
         FROM messaging_service.conversation_participants cp1
@@ -401,6 +444,6 @@ export async function listConversationPeerIds(userId, db = getDbPool()) {
           AND cp2.user_id <> $1
         `,
         [uid]
-    );
+    ));
     return res.rows.map((row) => normalizeUuid(row.user_id));
 }

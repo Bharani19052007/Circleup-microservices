@@ -16,6 +16,7 @@ process.env.SUPABASE_URL ||= "https://example.supabase.co";
 process.env.SUPABASE_SECRET_KEY ||= "sb_secret_test_placeholder";
 
 const KEYS = {
+    EXPENSE_TO_MEDIA_GRPC_KEY: "e".repeat(64),
     GROUP_TO_MEDIA_GRPC_KEY: "a".repeat(64),
     GATEWAY_TO_MEDIA_GRPC_KEY: "b".repeat(64),
     MEDIA_SERVICE_GRPC_KEY: "c".repeat(64),
@@ -30,11 +31,11 @@ const {
     validateMediaGrpcConfig,
     startMediaGrpcServer,
     stopMediaGrpcServer
-} = await import(`${SERVICE_DIR}/src/grpc/mediaServer.js`);
-const groupClient = await import(`${SERVICE_DIR}/src/grpc/groupClient.js`);
-const groupService = await import(`${SERVICE_DIR}/src/services/groupService.js`);
-const authClient = await import(`${SERVICE_DIR}/src/grpc/authClient.js`);
-const { loadProtoFile } = await import(`${SERVICE_DIR}/src/utils/grpcUtils.js`);
+} = await import(`../src/grpc/mediaServer.js`);
+const groupClient = await import(`../src/grpc/groupClient.js`);
+const groupService = await import(`../src/services/groupService.js`);
+const authClient = await import(`../src/grpc/authClient.js`);
+const { loadProtoFile } = await import(`../src/utils/grpcUtils.js`);
 
 const VALID_GROUP_ID = "11111111-1111-4111-8111-111111111111";
 const VALID_USER_ID = "22222222-2222-4222-8222-222222222222";
@@ -175,6 +176,14 @@ test("Media gRPC server authenticates services over TLS, validates UUIDs, saniti
         // 1. Unauthenticated fails
         const noAuth = await callRpc("GetGroupMediaCount", { group_id: VALID_GROUP_ID }, new grpc.Metadata());
         assert.equal(noAuth.err?.code, grpc.status.UNAUTHENTICATED);
+
+        const expense = new grpc.Metadata();
+        expense.set("x-service-name", "expense-service");
+        expense.set("x-service-key", KEYS.EXPENSE_TO_MEDIA_GRPC_KEY);
+        const list = await callRpc("GetGroupMedia", { group_id: VALID_GROUP_ID }, expense);
+        assert.equal(list.err?.details, "Media operation failed"); // authorized, fixture throws
+        const denied = await callRpc("DeleteGroupMedia", { group_id: VALID_GROUP_ID }, expense);
+        assert.equal(denied.err?.code, grpc.status.PERMISSION_DENIED);
 
         // 2. api-gateway allowed on read RPC, blocked on delete RPC
         const gwMeta = new grpc.Metadata();

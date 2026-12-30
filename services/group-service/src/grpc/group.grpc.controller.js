@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import * as groupGrpcService from "./group.grpc.service.js";
+import { getActiveLifecycleHandler, LifecycleError } from "../calls/lifecycle.js";
 import { grpc } from "./grpc.config.js";
 import { logGrpcServerEvent } from "../utils/grpcUtils.js";
 
@@ -12,6 +13,20 @@ function handleGrpcError(error, callback, meta) {
         grpc.status.UNIMPLEMENTED,
         grpc.status.UNAVAILABLE
     ];
+
+    if (error instanceof LifecycleError) {
+        const mapped = {
+            INVALID_ARGUMENT: grpc.status.INVALID_ARGUMENT,
+            UNAUTHENTICATED: grpc.status.UNAUTHENTICATED,
+            PERMISSION_DENIED: grpc.status.PERMISSION_DENIED,
+            UNAVAILABLE: grpc.status.UNAVAILABLE
+        }[error.code] ?? grpc.status.INTERNAL;
+        logGrpcServerEvent({ ...meta, grpcStatus: mapped });
+        return callback({
+            code: mapped,
+            details: mapped === grpc.status.INTERNAL ? "Internal server error" : error.message
+        });
+    }
 
     if (allowedCodes.includes(error?.code)) {
         logGrpcServerEvent({ ...meta, grpcStatus: error.code });
@@ -41,11 +56,21 @@ export function createGroupHandlers(authenticateCall, deps = {}) {
 
     const svc = {
         checkGroupExists: deps.checkGroupExists ?? groupGrpcService.checkGroupExists,
+        checkGroupMemberships: deps.checkGroupMemberships ?? groupGrpcService.checkGroupMemberships,
         checkMembership: deps.checkMembership ?? groupGrpcService.checkMembership,
         checkGroupPermission: deps.checkGroupPermission ?? groupGrpcService.checkGroupPermission,
         getStorageLimit: deps.getStorageLimit ?? groupGrpcService.getStorageLimit,
         checkFeatureEnabled: deps.checkFeatureEnabled ?? groupGrpcService.checkFeatureEnabled,
-        getGroupRules: deps.getGroupRules ?? groupGrpcService.getGroupRules
+        getGroupRules: deps.getGroupRules ?? groupGrpcService.getGroupRules,
+        notifyAccountLifecycle: deps.notifyAccountLifecycle ?? (async (payload) => {
+            const active = getActiveLifecycleHandler();
+            if (!active) {
+                const err = new Error("Account lifecycle handler unavailable");
+                err.code = grpc.status.UNAVAILABLE;
+                throw err;
+            }
+            return active.handleEvent(payload);
+        })
     };
 
     function handleRequest(methodName, handler, requireUser = true) {
@@ -157,12 +182,21 @@ export function createGroupHandlers(authenticateCall, deps = {}) {
         async (request, identity) => svc.getGroupRules(request.group_id, identity.userId)
     );
 
+    const NotifyAccountLifecycle = handleRequest(
+        "NotifyAccountLifecycle",
+        async (request) => svc.notifyAccountLifecycle(request),
+        false
+    );
+
     return {
         CheckGroupExists,
+        CheckGroupMemberships: handleRequest("CheckGroupMemberships", (request, identity) =>
+            svc.checkGroupMemberships(request.group_id, identity.userId, request.member_ids)),
         CheckMembership,
         CheckGroupPermission,
         GetStorageLimit,
         CheckFeatureEnabled,
-        GetGroupRules
+        GetGroupRules,
+        NotifyAccountLifecycle
     };
 }

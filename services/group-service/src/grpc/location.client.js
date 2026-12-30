@@ -177,12 +177,16 @@ export async function deleteGroupLocationData(groupId, options = {}) {
 }
 
 export async function stopMemberLocation(groupId, userId, options = {}) {
+    const payload = {
+        group_id: validateUUID(groupId, "group ID"),
+        user_id: validateUUID(userId, "user ID")
+    };
+    if (options.membershipId !== undefined && options.membershipId !== null && options.membershipId !== "") {
+        payload.membership_id = validateUUID(options.membershipId, "membership ID");
+    }
     return callLocation(
         "stopMemberLocation",
-        {
-            group_id: validateUUID(groupId, "group ID"),
-            user_id: validateUUID(userId, "user ID")
-        },
+        payload,
         null,
         false,
         options

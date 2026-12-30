@@ -1,0 +1,70 @@
+# Dedicated Messaging Redis for distributed Socket.IO adapter, presence, typing, and rate limits.
+# SEPARATE from LiveKit's revocation Redis (compose.livekit.yaml) which uses noeviction + AOF always.
+# Do NOT publish Redis ports to the host. Internal circleup-network only.
+#
+# Supply MESSAGING_REDIS_PASSWORD privately via gitignored .env.messaging-redis (never commit values).
+name: circleup-messaging-redis
+
+services:
+  messaging-redis:
+    image: redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    env_file:
+      - ./.env.messaging-redis
+    command:
+      - sh
+      - -c
+      - |
+        if [ -z "$$MESSAGING_REDIS_PASSWORD" ]; then
+          echo "MESSAGING_REDIS_PASSWORD is required" >&2
+          exit 1
+        fi
+        exec redis-server \
+          --requirepass "$$MESSAGING_REDIS_PASSWORD" \
+          --maxmemory 192mb \
+          --maxmemory-policy noeviction \
+          --save "" \
+          --appendonly no \
+          --protected-mode yes
+    restart: unless-stopped
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - CHOWN
+      - DAC_OVERRIDE
+    volumes:
+      - messaging-redis-data:/data
+    deploy:
+      resources:
+        limits:
+          cpus: "0.50"
+          memory: 256M
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$MESSAGING_REDIS_PASSWORD\" redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - circleup-network
+
+volumes:
+  messaging-redis-data:
+    name: circleup-messaging-redis-data
+
+networks:
+  circleup-network:
+    external: true
+    name: circleup-network

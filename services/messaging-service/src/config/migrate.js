@@ -44,6 +44,9 @@ export async function migrateUp(pool = getDbPool(), migrationsDir = DEFAULT_MIGR
     const appliedNow = [];
 
     try {
+        await client.query("BEGIN");
+        await client.query("SET LOCAL lock_timeout = '5s'");
+        await client.query("SELECT pg_advisory_xact_lock(hashtext('messaging_service.migrations'))");
         await ensureMigrationsTable(client);
         const existingRes = await client.query(
             "SELECT version FROM messaging_service.schema_migrations ORDER BY version ASC"
@@ -55,15 +58,24 @@ export async function migrateUp(pool = getDbPool(), migrationsDir = DEFAULT_MIGR
                 continue;
             }
             const sql = fs.readFileSync(path.join(migrationsDir, `${version}${UP_SUFFIX}`), "utf8");
-            await client.query(sql);
+            // Keep the files standalone, but commit their work and ledger together here.
+            const body = sql.match(/^(?:\s|--[^\n]*\n)*BEGIN;([\s\S]*)COMMIT;\s*$/i);
+            if (!body || /^\s*(?:BEGIN|COMMIT|ROLLBACK);/im.test(body[1])) {
+                throw new Error(`Unexpected transaction boundaries in ${version}`);
+            }
+            await client.query(body[1]);
             await client.query(
-                "INSERT INTO messaging_service.schema_migrations (version) VALUES ($1) ON CONFLICT (version) DO NOTHING",
+                "INSERT INTO messaging_service.schema_migrations (version) VALUES ($1)",
                 [version]
             );
             appliedNow.push(version);
         }
 
+        await client.query("COMMIT");
         return appliedNow;
+    } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
     } finally {
         client.release();
     }

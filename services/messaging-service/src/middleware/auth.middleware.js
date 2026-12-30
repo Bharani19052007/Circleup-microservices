@@ -53,6 +53,7 @@ export function decodeJwtExpiryMs(token) {
 export async function verifyUserTokenAndStatus(token, deps = {}) {
     const verifyToken = deps.verifyToken ?? ((jwt) => getSupabaseAuthClient().auth.getUser(jwt));
     const checkUserStatus = deps.checkUserStatus ?? defaultAuthClient.checkUserStatus;
+    const accountRevocation = deps.accountRevocation ?? null;
     const requestId = deps.requestId;
 
     if (!token || typeof token !== "string") {
@@ -92,6 +93,18 @@ export async function verifyUserTokenAndStatus(token, deps = {}) {
         throw new AppError(403, "ACCOUNT_INACTIVE", "User account is inactive or suspended");
     }
 
+    if (accountRevocation) {
+        let revoked = false;
+        try {
+            revoked = await accountRevocation.isUserRevoked(normalizedUserId);
+        } catch {
+            throw new AppError(503, "REVOCATION_CHECK_UNAVAILABLE", "Account verification temporarily unavailable");
+        }
+        if (revoked) {
+            throw new AppError(403, "ACCOUNT_INACTIVE", "User account is inactive or suspended");
+        }
+    }
+
     return {
         user: {
             id: normalizedUserId,
@@ -120,6 +133,7 @@ export function createAuthenticateUser(deps = {}) {
             const verified = await verifyUserTokenAndStatus(match[1], {
                 verifyToken: deps.verifyToken,
                 checkUserStatus: deps.checkUserStatus,
+                accountRevocation: deps.accountRevocation,
                 requestId: req.requestId
             });
 

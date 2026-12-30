@@ -30,9 +30,9 @@ const {
     createLocationGrpcServer,
     startLocationGrpcServer,
     stopLocationGrpcServer
-} = await import(`${SERVICE_DIR}/src/grpc/location.server.js`);
-const groupClient = await import(`${SERVICE_DIR}/src/grpc/group.client.js`);
-const { loadProtoFile } = await import(`${SERVICE_DIR}/src/utils/grpcUtils.js`);
+} = await import(`../src/grpc/location.server.js`);
+const groupClient = await import(`../src/grpc/group.client.js`);
+const { loadProtoFile } = await import(`../src/utils/grpcUtils.js`);
 
 const VALID_GROUP_ID = "11111111-1111-4111-8111-111111111111";
 const VALID_USER_ID = "22222222-2222-4222-8222-222222222222";
@@ -204,7 +204,18 @@ test("Location gRPC server isolates auth-user-service and group-service RPCs ove
 
         // auth-user-service cannot call Group cleanup RPCs
         const authCrossCall = await callRpc("DeleteGroupLocationData", { group_id: VALID_GROUP_ID }, authMeta);
-        assert.equal(authCrossCall.err?.code, grpc.status.UNAUTHENTICATED);
+        assert.equal(authCrossCall.err?.code, grpc.status.PERMISSION_DENIED);
+        const readRequest = { group_id: VALID_GROUP_ID, user_id: VALID_USER_ID };
+        const forbiddenRead = await callRpc("GetGroupPins", readRequest, authMeta);
+        assert.equal(forbiddenRead.err?.code, grpc.status.PERMISSION_DENIED);
+        const wrongKey = authMeta.clone();
+        wrongKey.set("x-service-key", KEYS.GROUP_TO_LOCATION_GRPC_KEY);
+        const invalidRead = await callRpc("GetGroupPins", readRequest, wrongKey);
+        assert.equal(invalidRead.err?.code, grpc.status.UNAUTHENTICATED);
+        const duplicate = authMeta.clone();
+        duplicate.add("x-service-key", KEYS.AUTH_SERVICE_SECRET);
+        const duplicateRead = await callRpc("GetGroupPins", readRequest, duplicate);
+        assert.equal(duplicateRead.err?.code, grpc.status.UNAUTHENTICATED);
 
         // group-service cannot call StopUserLocationSharing
         const groupMeta = new grpc.Metadata();
@@ -215,7 +226,7 @@ test("Location gRPC server isolates auth-user-service and group-service RPCs ove
             scope: "ALL_SESSIONS",
             reason: "ACCOUNT_DELETION"
         }, groupMeta);
-        assert.equal(groupCrossCall.err?.code, grpc.status.UNAUTHENTICATED);
+        assert.equal(groupCrossCall.err?.code, grpc.status.PERMISSION_DENIED);
 
         // group-service cleanup + authorized read
         const delRes = await callRpc("DeleteGroupLocationData", { group_id: VALID_GROUP_ID }, groupMeta);

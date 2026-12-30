@@ -150,15 +150,17 @@ test("locationCleanup processCleanupJob handles success, transient retry, and un
         return handler ? handler(name, args) : true;
     };
 
+    const membershipId = randomUUID();
     const doneStatus = await processCleanupJob(
-        { id: "j1", lease_token: "l1", operation: "StopMemberLocation", group_id: groupId, user_id: actorId, attempts: 1 },
+        { id: "j1", lease_token: "l1", operation: "StopMemberLocation", group_id: groupId, user_id: actorId, membership_id: membershipId, attempts: 1 },
         {
             rpc: makeRpc(),
-            stopMemberLocation: async (g, u) => { locationCalls.push(["stop", g, u]); return { success: true }; },
+            stopMemberLocation: async (g, u, opts) => { locationCalls.push(["stop", g, u, opts?.membershipId]); return { success: true }; },
             logger: noopLogger
         }
     );
     assert.equal(doneStatus, "done");
+    assert.deepEqual(locationCalls[locationCalls.length - 1], ["stop", groupId, actorId, membershipId]);
     assert.deepEqual(rpcCalls.pop(), ["finish_location_cleanup", { p_id: "j1", p_lease: "l1", p_ok: true }]);
 
     const retryStatus = await processCleanupJob(
@@ -173,7 +175,7 @@ test("locationCleanup processCleanupJob handles success, transient retry, and un
     assert.deepEqual(rpcCalls.pop(), ["finish_location_cleanup", { p_id: "j2", p_lease: "l2", p_ok: false }]);
 
     const falseResStatus = await processCleanupJob(
-        { id: "j3", lease_token: "l3", operation: "StopMemberLocation", group_id: groupId, user_id: actorId, attempts: 8 },
+        { id: "j3", lease_token: "l3", operation: "StopMemberLocation", group_id: groupId, user_id: actorId, membership_id: membershipId, attempts: 8 },
         {
             rpc: makeRpc(),
             stopMemberLocation: async () => ({ success: false }),
@@ -182,6 +184,53 @@ test("locationCleanup processCleanupJob handles success, transient retry, and un
     );
     assert.equal(falseResStatus, "failed");
     assert.deepEqual(rpcCalls.pop(), ["finish_location_cleanup", { p_id: "j3", p_lease: "l3", p_ok: false }]);
+
+    const missingGenBefore = locationCalls.length;
+    const missingGenStatus = await processCleanupJob(
+        { id: "j3b", lease_token: "l3b", operation: "StopMemberLocation", group_id: groupId, user_id: actorId, attempts: 1 },
+        {
+            rpc: makeRpc(),
+            stopMemberLocation: async () => { locationCalls.push(["bad"]); return { success: true }; },
+            logger: noopLogger
+        }
+    );
+    assert.equal(missingGenStatus, "review");
+    assert.equal(locationCalls.length, missingGenBefore);
+    assert.deepEqual(rpcCalls.pop(), [
+        "review_location_cleanup",
+        { p_id: "j3b", p_lease: "l3b", p_reason: "missing_membership_id" }
+    ]);
+
+    const invalidGenStatus = await processCleanupJob(
+        { id: "j3d", lease_token: "l3d", operation: "StopMemberLocation", group_id: groupId, user_id: actorId, membership_id: "not-a-uuid", attempts: 1 },
+        {
+            rpc: makeRpc(),
+            stopMemberLocation: async () => { locationCalls.push(["bad"]); return { success: true }; },
+            logger: noopLogger
+        }
+    );
+    assert.equal(invalidGenStatus, "review");
+    assert.equal(locationCalls.length, missingGenBefore);
+    assert.deepEqual(rpcCalls.pop(), [
+        "review_location_cleanup",
+        { p_id: "j3d", p_lease: "l3d", p_reason: "invalid_membership_id" }
+    ]);
+
+    const missingGenFallbackStatus = await processCleanupJob(
+        { id: "j3c", lease_token: "l3c", operation: "StopMemberLocation", group_id: groupId, user_id: actorId, attempts: 1 },
+        {
+            rpc: makeRpc(async (name) => {
+                if (name === "review_location_cleanup") {
+                    throw Object.assign(new Error("missing"), { code: "PGRST202" });
+                }
+                return true;
+            }),
+            stopMemberLocation: async () => { locationCalls.push(["bad"]); return { success: true }; },
+            logger: noopLogger
+        }
+    );
+    assert.equal(missingGenFallbackStatus, "retry scheduled");
+    assert.equal(locationCalls.length, missingGenBefore);
 
     const beforeLocCount = locationCalls.length;
     const reviewStatus = await processCleanupJob(

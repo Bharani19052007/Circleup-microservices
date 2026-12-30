@@ -150,6 +150,17 @@ export function createMessagingTransport(deps = {}) {
     return res;
   };
 
+  function acknowledgeIncoming(cid, msg, myId) {
+    const senderId = String(msg.senderId || msg.sender_id || "").toLowerCase();
+    if (!senderId || senderId === String(myId).toLowerCase() || typeof msg.seq !== "number") return;
+    const payload = { conversationId: cid, upToSeq: msg.seq };
+    void emitWithAck("message:delivered", payload).catch(() => {});
+    if (storeApi.getState().activeConversationId === cid &&
+        (typeof document === "undefined" || document.visibilityState === "visible")) {
+      void emitWithAck("message:read", payload).catch(() => {});
+    }
+  }
+
   const syncAfterConnect = async () => {
     const state = storeApi.getState();
     const activeCid = state.activeConversationId;
@@ -181,6 +192,12 @@ export function createMessagingTransport(deps = {}) {
               storeApi.getState().mergeMessages(entry.conversationId, entry.messages, {
                 currentUserId: myId,
               });
+              const incoming = entry.messages.filter((m) =>
+                (m.senderId || m.sender_id) !== myId && typeof m.seq === "number");
+              if (incoming.length) {
+                const latest = incoming.reduce((a, b) => a.seq > b.seq ? a : b);
+                acknowledgeIncoming(entry.conversationId, latest, myId);
+              }
             }
           }
         }
@@ -233,16 +250,7 @@ export function createMessagingTransport(deps = {}) {
       const myId = getCurrentUserId();
       storeApi.getState().upsertMessage(cid, msg, myId);
 
-      const senderId = String(msg.senderId || msg.sender_id || "").toLowerCase();
-      if (senderId && senderId !== String(myId).toLowerCase() && typeof msg.seq === "number") {
-        void emitWithAck("message:delivered", { conversationId: cid, upToSeq: msg.seq }).catch(() => {});
-        const isVisible =
-          storeApi.getState().activeConversationId === cid &&
-          (typeof document === "undefined" || document.visibilityState === "visible");
-        if (isVisible) {
-          void emitWithAck("message:read", { conversationId: cid, upToSeq: msg.seq }).catch(() => {});
-        }
-      }
+      acknowledgeIncoming(cid, msg, myId);
     });
 
     sock.on("message:error", (payload) => {

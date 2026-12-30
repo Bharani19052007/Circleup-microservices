@@ -1,10 +1,22 @@
 # Proposed Auth-to-Group Account Lifecycle Notification Contract
 
-Status: **PROPOSAL ONLY — NOT IMPLEMENTED, NOT PART OF THE CURRENT 22-CONTRACT INVENTORY**
-Last updated: 2026-12-26 (Phase 6 — durable eviction-recovery review & corrected LiveKit `v1.14.1` findings)
-Owners: Auth (`origin/feature/auth-user` @ `9fb8c07`) + Group (`feature/group-grpc-integration`)
+Status: **Group `017` APPLIED (Phase 7.1); Auth `003` + Messaging `004` + Auth-to-Messaging gRPC IMPLEMENTED & TESTED LOCALLY (Phase 9.2 — NOT deployed / disabled by default)**
+Last updated: 2026-12-29 (Phase 9.2 — per-destination durable outbox & Auth-to-Messaging lifecycle integration)
+Owners: Auth (`develop` @ `15e8a75` + local changes) + Group + Messaging
 
-> **Important:** Do **not** add an unapproved public HTTP endpoint or silently expand the existing 22-contract gRPC inventory. This document proposes an internal, directional-auth gRPC RPC for explicit owner review before any proto or server changes are applied.
+> **Important:** Implementation, deployment, and live verification are tracked separately below. Live `auth-user-service` and `messaging-service` containers do **not** yet run `003`/`004` or `AUTH_TO_MESSAGING_GRPC_KEY`.
+
+| Component | Implemented | Tested Locally | Deployed Live |
+|---|---|---|---|
+| Canonical `proto/group.proto` `NotifyAccountLifecycle` | Yes | Yes | Yes (Phase 7.1) |
+| Group `017_proposed_account_lifecycle.sql` & `lifecycle.js` | Yes | Yes (PG18) | Yes (Phase 7.1) |
+| Canonical `proto/messaging.proto` `NotifyAccountLifecycle` | Yes | Yes (TLS E2E) | No (pending Approval) |
+| Auth `003_proposed_account_lifecycle_outbox.sql` (`account_lifecycle_deliveries`) | Yes | Yes (PG18 apply/rollback/ACL) | No (pending DB approval) |
+| Auth `messaging.client.js` & per-destination `lifecycleOutbox.js` | Yes | Yes (`8/8` + full E2E) | No (default OFF) |
+| Messaging `004_proposed_account_lifecycle.sql`, `createPgMessagingLifecycleStore`, `server.js` gRPC hook | Yes | Yes (`28/28` + full E2E) | No (default OFF) |
+| Auth-to-Location optional outbox adapter (`location` default `enabled=false`) | Yes | Yes (skips `ACTIVE` restore) | No (pending `CU-09` approval) |
+
+> **Asynchronous blind window:** Push delivery narrows revocation delay from 30s sweep/token expiry to outbox poll + gRPC latency, **not** mathematical zero. Group and Messaging continue checking `CheckUserStatus` fail-closed on token issuance, REST requests, and Socket.IO handshakes/refreshes.
 
 ---
 
@@ -85,3 +97,36 @@ Existing 22-contract inventory remains unchanged until approved. On `origin/feat
 1. **Prerequisites (before lifecycle push):** Mount external `auth.crt`/`auth-service.key` at `/app/certs/...` (or keep `AUTH_GRPC_ENABLED=false`), change `GROUP_SERVICE_CA_PATH` to `/app/certs/circleup-ca.pem` and `GROUP_SERVICE_HOST` to `group-service`, revert `0.0.0.0` REST binds in `docker-compose.yml`, fix `requestId.js` (`req.originalUrl` → `req.path`, validate `x-request-id`), allowlist `group-service` (`GROUP_TO_AUTH_GRPC_KEY`) on `CheckUserStatus`, and synchronize canonical `proto/auth.proto`.
 2. **Lifecycle outbox (after proto/DB approval):** Emit `NotifyAccountLifecycle` atomically from an Auth transactional outbox with UUID v4 `event_id`, strictly monotonic per-user `account_version`, RFC 3339 UTC `occurred_at`, and `SUSPENDED`/`DELETED` status over TLS (`DNS:group-service`, `x-service-name: auth-user-service`, `x-service-key: <AUTH_TO_GROUP_GRPC_KEY>`, no user JWT, 5s deadline).
 3. **Retry contract:** Retry `UNAVAILABLE` / `DEADLINE_EXCEEDED` / `RESOURCE_EXHAUSTED` / `INTERNAL` with exponential backoff until `{ accepted: true }` (`duplicate=true` / `stale=true` only after Group marks `eviction_status = 'COMPLETED'`).
+
+## Phase 9.2.2 Live Acceptance Results (2026-12-29)
+
+- **Gate C live suspend/restore (disposable non-admin `9db3ae99-0311-4411-892f-5f6185d1d0b5`, retained active for Gate D)**:
+  - **Suspend (`d0a6073b-...`, `v1`)**: `PATCH /api/auth/account/:id/suspend` `200`, Auth→Location `stopUserLocationSharing` returned `success=true, stopped_count=0`, active Socket.IO disconnected (`io server disconnect`, `12.0s` client wall-clock). From `outbox.created_at`: Group `DELIVERED` `+5.17s` (eviction `+4.70s`), Messaging `DELIVERED` `+8.80s` (revocation `+8.34s`), parent `DELIVERED` `+8.80s`. Post-suspend: Auth `/me` `403`, login `403`, Messaging REST `401`, Socket.IO connect rejected.
+  - **Restore (`adf273ed-...`, `v2`)**: Admin `PATCH /api/auth/account/:id/reactivate` `200` (admin profile untouched). From `outbox.created_at`: Group `DELIVERED` `+2.31s`, Messaging `DELIVERED` `+4.78s`, parent `DELIVERED` `+4.78s`. Post-restore: login `200`, Auth `/me` `200`, Messaging convs `200`, Socket.IO reconnect `true`.
+  - **Duplicate/stale replay (`v1` `event_id` while at `v2`)**: Both `lifecycle.js:122` and `accountRevocation.js:313` return `{ accepted: true, duplicate: true, stale: false }` on matching `event_id`; DB state stayed `ACTIVE v2` (`updated_at` unchanged). Distinct-`event_id` stale rejection (`v1 < v2`) remains verified in disposable PG18 E2E (not executed on shared DB to avoid extra ledger rows).
+  - **Pending**: Gate D approved deletion of `9db3ae99-...`, live active-call LiveKit participant disconnect + non-zero live-location session cleanup on disposable account, and optional durable Auth→Location outbox destination (`location=false`). Async pre-notification blind window remains documented.
+
+### Gate D — Live Account Deletion & Active Location Cleanup (2026-12-29)
+
+- **Target**: `9db3ae99-0311-4411-892f-5f6185d1d0b5` (`cu-p922-disp-1c4f5898@example.invalid`), temporarily joined to `b2bca04b-142d-4e59-a807-1a51cd5ba88b` (`EMAIL` invite `a195722b-0ef5-43a3-9d0f-ed3d8311c371`, `membership_id=b575c408-150f-41af-94bf-c6d8810006aa`, `role=MEMBER`) with 1 active synthetic live-location session (`0.0101, -0.0202`, `membership_id` matched).
+- **Result (`PASS`)**: `DELETE /api/auth/account/9db3ae99-0311-4411-892f-5f6185d1d0b5` returned `200` (`deleted=true`, `profileDeleted=true`, **`locationCleanup: { success: true, stopped_count: 1 }`**). Verified `0` active/total location rows for the deleted user (`liveOthers=4` unchanged).
+- **Lifecycle delivery (`0e6717e2-af56-4f07-8875-d9ba2cb67931`, `v3 DELETED`)**: Group `DELIVERED` `+4.04s` (completed `+4.36s`), Messaging `DELIVERED` `+6.06s` (completed `+5.71s`), parent `DELIVERED` `+6.06s`. Active Socket.IO disconnected (`io server disconnect`, `9.04s` wall-clock); post-delete Auth admin lookup `404`, `/me` `401`, Messaging REST/send `401`, Socket.IO reconnect rejected. All 3 stores at `version=3, last_status=DELETED` (`0` duplicates, `0` non-delivered).
+- **Temporary membership cleanup (`PASS`, 2026-12-29)**: Owner A `DELETE /api/groups/b2bca04b-142d-4e59-a807-1a51cd5ba88b/members/9db3ae99-0311-4411-892f-5f6185d1d0b5` returned `200`; `queue_location_member` enqueued job **`9099567c-0dc9-49f9-bd94-d0b9df69b953`** (`operation=StopMemberLocation`, `group_id=b2bca04b-...`, `user_id=9db3ae99-...`, `membership_id=b575c408-150f-41af-94bf-c6d8810006aa`), completed by unchanged `location-cleanup-worker` (`outcome=done`, `attempts=1`, `last_error=null`, `15:57:20.594Z -> 15:57:24.564Z`, `+3.97s` DB / `10.81s` wall-clock). Outbox `done: 3 -> 4` (`open=0`, prior `3` jobs untouched), `dispLiveAfter=0`, fixture group restored to `2` members (`OWNER` + `MEMBER`), accepted historical invite `a195722b-0ef5-43a3-9d0f-ed3d8311c371` retained for audit.
+
+### Phase 9.4.1 — Migration `018` Deployed & Live Automatic Cleanup Verified (2026-12-30)
+
+**Status: DEPLOYED & LIVE-VERIFIED** on shared Supabase + `circleup-group-service:phase941-cleanup` (rollback tag `circleup-rollback/group-service:phase71-calling-51bb29643f7d`, `51bb29643f7d`). All 9 unrelated containers unchanged (`OTHER_9_IDENTICAL=True`).
+
+- **Migration `018` applied atomically** (`lock_timeout='5s'`, `017` definition & grants backed up privately in `phase941_017_backup.json`): `membership_cleanup_status` column (`3` pre-existing rows defaulted to `NOT_REQUIRED`), `account_lifecycle_membership_jobs` (`RLS=t`, `4` indexes, `service_role` `SELECT/INSERT/UPDATE` only — no `DELETE`), `process_deleted_user_memberships`, `guard_deleted_account_membership` trigger. Pre-existing historical `orphan_owner_memberships=1` left untouched.
+- **Live acceptance** (single approved disposable non-admin `b30cfda4-0817-4f90-8702-d7a80fa659d4` / `cu-p941-disp-d602d3f9@example.invalid`, `MEMBER` `5539cb9d-bf93-48c0-bfc1-f645adf556ea` in `b2bca04b-142d-4e59-a807-1a51cd5ba88b`):
+  - `SUSPEND v1` (`56105e1e-...`): Group & Messaging `DELIVERED` (attempt 1); membership retained (`1`), `cleanupJobs=0`, `NOT_REQUIRED`.
+  - `RESTORE v2` (`fd37895a-...`): Group & Messaging `DELIVERED` (attempt 1); membership retained (`1`), `cleanupJobs=0`, both `ACTIVE v2`.
+  - Live duplicate `v1` replay over TLS gRPC: `{ accepted: true, duplicate: true, stale: false }`.
+  - Live distinct stale `v1 DELETED` over TLS gRPC: `{ accepted: true, duplicate: false, stale: true }`, membership retained (`1`), `cleanupJobs=0`, `NOT_REQUIRED`, state remained `ACTIVE v2`.
+  - `DELETE v3` (`67d9b02a-...`): Auth `DELETE` `200`, `locationCleanup: { success: true, stopped_count: 1 }`, Group & Messaging `DELIVERED` (`DELETED:v3`), **NO manual owner DELETE**:
+    - Auto cleanup job `e22c550a-3ebf-42dd-bf57-79c29564234d`: `REMOVED`, `attempts=1`, linked `location_outbox_id=d4b7020d-25d4-405e-a08a-750b8ebec2dc`, event `membership_cleanup_status='COMPLETED'`.
+    - Auto `location_cleanup_outbox` job `d4b7020d-25d4-405e-a08a-750b8ebec2dc`: `StopMemberLocation`, exact `membership_id=5539cb9d-...`, `outcome='done'`, `attempts=1`.
+    - Duplicate `v3` replay: `{ accepted: true, duplicate: true, stale: false }` (`v3_jobs_count=1`). Direct resurrection blocked (`CU403 ACCOUNT_DELETED`).
+    - Invariants: `fixture_members=2`, `orig_pair_intact=2`, `disp_members_left=0`, `orphan_owners=1`, `disp_live_left=0`, `live_all=5`, `outbox_done=4→5`, `outbox_open=0`, `hist_invite_status='ACCEPTED'`, `open_calls=0`, `convs=4`, `msgs=9`, `profiles=21`.
+- **Note on deleted `OWNER` policy**: Deleted `OWNER` rows remain quarantined (`OWNER_PROTECTED` / `REVIEW_REQUIRED`) pending a separate ownership-transfer/group-deletion policy. Historical `orphan_owner_memberships=1` was **not** modified.
+- **Note on Group→Media cold timeout**: First two cold `GET /storage` calls hit Group's `5s` gRPC deadline while Media's Supabase query took `13.8s` (`grpcStatus: 0`); subsequent retry returned `200` (`379 / 104857600 / 104857221`).

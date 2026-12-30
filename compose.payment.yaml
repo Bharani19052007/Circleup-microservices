@@ -1,0 +1,84 @@
+# Scoped Compose file for CircleUp Payment Service (Phase 12.2.4 closed sandbox baseline).
+# REST 5007 (localhost-only), internal gRPC 50057 (enabled).
+
+services:
+  payment-service:
+    build:
+      context: ./services/payment-service
+      dockerfile: Dockerfile
+    image: circleup-payment-service:phase1224-sandbox
+    user: "1000:1000"
+    restart: unless-stopped
+    init: true
+    ports:
+      - "127.0.0.1:5007:5007"
+    env_file:
+      - path: ./services/payment-service/.env
+        required: false
+    environment:
+      NODE_ENV: production
+      PORT: "5007"
+      PAYMENT_PROVIDER: mock_sandbox
+      PAYMENT_ALLOW_SANDBOX_SIMULATION: "false"
+      PAYMENT_SANDBOX_ALLOWED_GROUP_IDS: ""
+      PAYMENT_GRPC_ENABLED: "true"
+      PAYMENT_OUTBOX_ENABLED: "true"
+      PAYMENT_RECONCILIATION_ENABLED: "true"
+      PAYMENT_DB_SSL: "true"
+      PAYMENT_DB_CA_PATH: /app/certs/supabase-root-ca.crt
+      GRPC_HOST: "0.0.0.0"
+      GRPC_PORT: "50057"
+      AUTH_GRPC_HOST: auth-user-service
+      AUTH_GRPC_PORT: "50051"
+      AUTH_GRPC_CA_PATH: /app/certs/circleup-ca.pem
+      GROUP_GRPC_HOST: group-service
+      GROUP_GRPC_PORT: "50052"
+      GROUP_GRPC_CA_PATH: /app/certs/circleup-ca.pem
+      EXPENSE_GRPC_HOST: expense-service
+      EXPENSE_GRPC_PORT: "50056"
+      EXPENSE_GRPC_CA_PATH: /app/certs/circleup-ca.pem
+      GRPC_TLS_CERT_PATH: /app/payment-certs/payment.crt
+      GRPC_TLS_KEY_PATH: /app/payment-certs/payment.key
+    volumes:
+      - type: bind
+        source: ${CIRCLEUP_CERT_DIR:?Set CIRCLEUP_CERT_DIR to the shared CA directory}/circleup-ca.pem
+        target: /app/certs/circleup-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PAYMENT_SUPABASE_CA_PATH:?Set PAYMENT_SUPABASE_CA_PATH to supabase-root-ca.crt}
+        target: /app/certs/supabase-root-ca.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PAYMENT_TLS_DIR:?Set PAYMENT_TLS_DIR to the signed Payment TLS directory}
+        target: /app/payment-certs
+        read_only: true
+        bind:
+          create_host_path: false
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 25s
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:5007/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "3"
+    networks:
+      - circleup-network
+
+networks:
+  circleup-network:
+    external: true
+    name: circleup-network

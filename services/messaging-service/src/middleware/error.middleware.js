@@ -1,4 +1,5 @@
 import { AppError } from "../utils/errors.js";
+import { classifyDbError, isDbUnavailableError } from "../config/db.js";
 
 export function errorHandler(err, req, res, next) {
     if (res.headersSent) {
@@ -24,6 +25,15 @@ export function errorHandler(err, req, res, next) {
             success: false,
             code: err.code,
             message: err.message
+        });
+    }
+
+    if (isDbUnavailableError(err)) {
+        console.error("Messaging database unavailable:", classifyDbError(err));
+        return res.status(503).json({
+            success: false,
+            code: "DATABASE_UNAVAILABLE",
+            message: "Database temporarily unavailable"
         });
     }
 

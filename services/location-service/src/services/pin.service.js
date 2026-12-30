@@ -1,21 +1,44 @@
 import supabase from '../config/supabase.js'
+import { isValidUuid, normalizeUuid } from '../utils/grpcUtils.js'
 
 export const createLocationPin = async (
     userId,
     groupId,
     latitude,
     longitude,
-    label
+    label,
+    options = {},
+    dbClient = supabase
 ) => {
-    const { data, error } = await supabase
+    const enforceGeneration = options?.enforceGeneration !== undefined
+        ? options.enforceGeneration === true
+        : (process.env.LOCATION_ENFORCE_MEMBERSHIP_GENERATION ?? '').trim().toLowerCase() === 'true'
+    const rawMembershipId = options?.membershipId
+    let membershipId = null
+    if (rawMembershipId !== undefined && rawMembershipId !== null && rawMembershipId !== '') {
+        if (!isValidUuid(rawMembershipId)) {
+            throw new Error('Invalid membership generation ID')
+        }
+        membershipId = normalizeUuid(rawMembershipId)
+    }
+    if (enforceGeneration && !membershipId) {
+        throw new Error('Membership generation ID is required')
+    }
+
+    const payload = {
+        user_id: userId,
+        group_id: groupId,
+        latitude,
+        longitude,
+        label: typeof label === 'string' ? label.trim() : label
+    }
+    if (membershipId) {
+        payload.membership_id = membershipId
+    }
+
+    const { data, error } = await dbClient
         .from('location_pins')
-        .insert({
-            user_id: userId,
-            group_id: groupId,
-            latitude,
-            longitude,
-            label: typeof label === 'string' ? label.trim() : label
-        })
+        .insert(payload)
         .select('id, user_id, group_id, latitude, longitude, label, created_at')
         .single()
 

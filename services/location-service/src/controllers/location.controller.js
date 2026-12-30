@@ -15,7 +15,8 @@ export const startLocation = async (req, res, next) => {
             groupId,
             latitude,
             longitude,
-            duration
+            duration,
+            { membershipId: req.membershipId }
         )
 
         res.status(200).json({
@@ -37,7 +38,8 @@ export const updateLocation = async (req, res, next) => {
             userId,
             groupId,
             latitude,
-            longitude
+            longitude,
+            { membershipId: req.membershipId }
         )
 
         if (!data) {

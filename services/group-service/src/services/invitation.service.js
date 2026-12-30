@@ -288,6 +288,13 @@ export async function acceptInvitation(invitationId, user) {
     } catch (error) {
 
         // 7. Map known PostgreSQL exceptions
+        if (error.code === "CU403" && error.message === "ACCOUNT_DELETED") {
+            throw createError(
+                "Account is deleted",
+                403
+            );
+        }
+
         if (error.code === "P0001") {
 
             switch (error.message) {
@@ -618,6 +625,13 @@ export async function joinGroupByLink(token, user) {
     } catch (error) {
 
         // 9. Handle PostgreSQL exceptions
+        if (error.code === "CU403" && error.message === "ACCOUNT_DELETED") {
+            throw createError(
+                "Account is deleted",
+                403
+            );
+        }
+
         if (error.code === "P0001") {
 
             switch (error.message) {
