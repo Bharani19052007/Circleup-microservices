@@ -108,8 +108,15 @@ const withMediaOrMessagingServiceAuth = createMultiServiceAuthMiddleware([
     ["messaging-service", "MESSAGING_TO_AUTH_GRPC_KEY"]
 ]);
 
+const withGroupMediaOrMessagingServiceAuth = createMultiServiceAuthMiddleware([
+    ["group-service", "GROUP_TO_AUTH_GRPC_KEY"],
+    ["media-service", "MEDIA_TO_AUTH_GRPC_KEY"],
+    ["messaging-service", "MESSAGING_TO_AUTH_GRPC_KEY"]
+]);
+
 export {
     withGroupServiceAuth,
     withMediaServiceAuth,
-    withMediaOrMessagingServiceAuth
+    withMediaOrMessagingServiceAuth,
+    withGroupMediaOrMessagingServiceAuth
 };
