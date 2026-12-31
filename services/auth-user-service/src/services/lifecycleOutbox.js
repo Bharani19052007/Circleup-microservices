@@ -2,6 +2,7 @@ import supabase from "../config/supabase.js";
 import { notifyAccountLifecycle } from "../grpc/client/group.client.js";
 import { notifyExpenseAccountLifecycle } from "../grpc/client/expense.client.js";
 import { notifyPaymentAccountLifecycle } from "../grpc/client/payment.client.js";
+import { notifyNotificationLifecycle } from "../grpc/client/notification.client.js";
 import { notifyMessagingAccountLifecycle } from "../grpc/client/messaging.client.js";
 import { stopUserLocationSharing } from "../grpc/client/location.client.js";
 
@@ -131,6 +132,9 @@ export function buildDefaultDestinations(env = process.env, senders = {}) {
     }
     if (locationEnabled) {
         destinations.push({ name: "location", send: senders.location ?? createLocationLifecycleSender() });
+    }
+    if (env.AUTH_LIFECYCLE_NOTIFICATION_ENABLED === "true") {
+        destinations.push({ name: "notification", send: senders.notification ?? notifyNotificationLifecycle });
     }
     return destinations;
 }

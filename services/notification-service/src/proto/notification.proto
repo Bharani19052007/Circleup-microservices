@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+package circleup.notification.v1;
+
+// =========================================================================
+// NOTIFICATION SERVICE (Internal gRPC — Port 50058)
+// Phase 13.1 local contract. Disabled by default until Phase 13.2 cutover.
+// Existing ports: auth=50051, group=50052, location=50053, media=50054,
+//                 messaging=50055, expense=50056, payment=50057.
+// =========================================================================
+
+service NotificationService {
+    // Trusted internal service-to-service event submission.
+    // Allowed callers: auth-user-service, group-service, messaging-service,
+    // expense-service, payment-service, location-service (and future event-planning-service).
+    // Server enforces source_service == x-service-name to prevent event spoofing.
+    rpc SubmitEvent (SubmitEventRequest) returns (SubmitEventResponse);
+
+    // Service-only (auth-user-service -> notification-service, AUTH_TO_NOTIFICATION_GRPC_KEY).
+    // Tracks monotonic account_version, suppresses delivery for inactive users,
+    // and revokes push subscriptions on DELETED without destroying audit history.
+    rpc NotifyAccountLifecycle (NotifyAccountLifecycleRequest)
+        returns (NotifyAccountLifecycleResponse);
+
+    // Service-only (group-service -> notification-service, GROUP_TO_NOTIFICATION_GRPC_KEY).
+    // Minimal projection only — never exposes notification titles, bodies, or private payloads.
+    rpc GetUserNotificationSummary (GetUserNotificationSummaryRequest)
+        returns (GetUserNotificationSummaryResponse);
+}
+
+message SubmitEventRequest {
+    string schema_version = 1;            // Must be "1.0"
+    string event_id = 2;                  // Stable UUID for idempotent deduplication
+    string source_service = 3;            // Must match authenticated x-service-name
+    string event_type = 4;                // e.g. "expense.created", "payment.confirmed"
+    string occurred_at = 5;               // RFC 3339 UTC timestamp
+    optional string scheduled_for = 6;    // Optional future RFC 3339 timestamp (e.g. event reminders)
+    optional string actor_user_id = 7;    // Optional UUID of acting user
+    optional string group_id = 8;         // Optional UUID of scoped group
+    repeated string recipient_user_ids = 9; // Optional explicit candidate UUIDs (1..200)
+    string resource_type = 10;            // e.g. "group", "conversation", "expense", "payment", "event"
+    string resource_id = 11;              // Resource identifier (UUID or safe slug)
+    string payload_json = 12;             // Small sanitized JSON object (<= 8 KB; no secrets/coords/raw text)
+}
+
+message SubmitEventResponse {
+    bool accepted = 1;
+    bool duplicate = 2;
+    string inbox_event_id = 3;
+    string status = 4;
+}
+
+enum AccountLifecycleStatus {
+    ACCOUNT_LIFECYCLE_STATUS_UNSPECIFIED = 0;
+    ACTIVE = 1;
+    SUSPENDED = 2;
+    DELETED = 3;
+}
+
+message NotifyAccountLifecycleRequest {
+    string event_id = 1;
+    string user_id = 2;
+    AccountLifecycleStatus status = 3;
+    uint64 account_version = 4;
+    string occurred_at = 5;
+}
+
+message NotifyAccountLifecycleResponse {
+    bool accepted = 1;
+    bool duplicate = 2;
+    bool stale = 3;
+}
+
+message GetUserNotificationSummaryRequest {
+    string user_id = 1;
+    optional string group_id = 2;
+}
+
+message GetUserNotificationSummaryResponse {
+    int32 unread_count = 1;
+    bool group_muted = 2;
+    bool push_enabled = 3;
+}

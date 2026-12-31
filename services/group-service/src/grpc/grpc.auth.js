@@ -29,6 +29,7 @@ const MESSAGING_ALLOWED_METHODS = new Set([
 ]);
 
 const SERVICE_ALLOWLISTS = new Map([
+    ["notification-service", new Set(["/circleup.group.v1.GroupService/CheckMembership"])],
     ["expense-service", new Set(["CheckMembership", "CheckFeatureEnabled", "CheckGroupMemberships"]
         .map(method => "/circleup.group.v1.GroupService/" + method))],
     ["payment-service", new Set(["CheckMembership", "CheckFeatureEnabled", "CheckGroupMemberships"]
@@ -90,6 +91,7 @@ export function validateGroupAuthConfig(env = process.env) {
     return {
         expenseKey: assertDistinctHexKey("EXPENSE_TO_GROUP_GRPC_KEY", env.EXPENSE_TO_GROUP_GRPC_KEY?.trim(), { env }),
         paymentKey: assertDistinctHexKey("PAYMENT_TO_GROUP_GRPC_KEY", env.PAYMENT_TO_GROUP_GRPC_KEY?.trim(), { env }),
+        notificationKey: assertDistinctHexKey("NOTIFICATION_TO_GROUP_GRPC_KEY", env.NOTIFICATION_TO_GROUP_GRPC_KEY?.trim(), { env }),
         mediaServiceKey,
         locationServiceKey: locationServiceKey || null,
         authServiceKey: authServiceKey || null,
@@ -105,6 +107,7 @@ export function createAuthenticateCall(env = process.env, authClient = supabaseA
         keyMap.clear();
         if (config.expenseKey) keyMap.set("expense-service", config.expenseKey);
         if (config.paymentKey) keyMap.set("payment-service", config.paymentKey);
+        if (config.notificationKey) keyMap.set("notification-service", config.notificationKey);
         keyMap.set("media-service", config.mediaServiceKey);
         if (config.locationServiceKey) {
             keyMap.set("location-service", config.locationServiceKey);

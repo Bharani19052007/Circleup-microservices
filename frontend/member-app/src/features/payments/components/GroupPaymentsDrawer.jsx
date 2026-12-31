@@ -31,7 +31,7 @@ function StatusBadge({ status }) {
   );
 }
 
-export function GroupPaymentsDrawer({ groupId, members = [], currentUserId, isOwner = false, onOpenRequestModal }) {
+export function GroupPaymentsDrawer({ groupId, focusId, members = [], currentUserId, isOwner = false, onOpenRequestModal }) {
   const queryClient = useQueryClient();
   const pushToast = useUiStore((s) => s.pushToast);
 
@@ -230,13 +230,14 @@ export function GroupPaymentsDrawer({ groupId, members = [], currentUserId, isOw
               No sandbox payment requests yet.
             </p>
           ) : (
-            requests.map((r) => {
+            [...requests].sort((a,b) => Number(b.id === focusId) - Number(a.id === focusId)).map((r) => {
               const isPayer = r.payerUserId === currentUserId;
               const canPay = isPayer && ["pending", "failed"].includes(r.status);
               const canCancel = (r.createdBy === currentUserId || isPayer || r.recipientUserId === currentUserId || isOwner)
                 && ["pending", "failed"].includes(r.status);
               return (
                 <div key={r.id} className="space-y-2 rounded-xl border border-[var(--cu-border)] bg-[var(--cu-surface-elevated)] p-3 text-xs">
+                  {r.id === focusId && <strong className="text-[var(--cu-accent)]">From your notifications</strong>}
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="truncate font-semibold text-[var(--cu-text)]">{r.description}</p>

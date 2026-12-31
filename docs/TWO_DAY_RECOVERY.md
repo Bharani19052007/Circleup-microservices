@@ -706,3 +706,22 @@ CU-09 **Done** | CU-16 **None**. [Full test report](LIVEKIT_TEST_REPORT.md#phase
 ## Phase 9.3.1 recovery
 
 CU-09 Done | CU-16 None. [Desktop SDK transport recovered](LIVEKIT_TEST_REPORT.md#phase-931-desktop-recovery-and-android-isolation) with generated audio and video. Keep the local desktop override active. Android Chrome ICE failed before observable guest UDP transmission. Pending permission comparison, private fixture login and authenticated voice/video, role enforcement, leave/rejoin and recovery checks. No TURN or firewall changes approved.
+## Phase 13.1 recovery checkpoint · 30 December 2026
+
+Resume on feature/notification-service in CircleUp-Team at d17a3c8 with uncommitted local files preserved. CU-71 through CU-80 remain Done within Expense and mock-sandbox Payment scopes. CU-81 through CU-85 remain pending live acceptance.
+
+The Notification service, proto, Auth proposal 007 and frontend changes are local. Leave lifecycle, workers, producers and provider delivery off. Do not apply migrations to shared databases or recreate any running containers. For isolated verification see [Phase 13.1](NOTIFICATION_ARCHITECTURE.md). Use disposable databases and public test fixtures only. Re-run Payment PostgreSQL tests from services/payment-service. No recovery action is required on the existing stack.
+
+## Phase 13.1.1 local checkpoint
+
+Resume only in CircleUp-Team on feature/notification-service. Keep new producer triggers, Auth 007 destination, lifecycle, owner checks and workers disabled until approved. All six source integrations are local. No shared migration was applied. Preserve uncommitted work and the 12 existing containers. CU-81 to CU-85 are pending live acceptance. See [gates and rollback](NOTIFICATION_ARCHITECTURE.md), [event and key matrix](NOTIFICATION_SERVICE_API.md) and [device key handling](NOTIFICATION_PROVIDER_SETUP.md).
+
+## Phase 13.2.1 recovery hold, 2026-12-31
+
+No fresh backup ID, manifest or restore result. Direct verified IPv6 worked for read-only preflight. Current project-owner confirmation for the private logical copy remains pending. No pooler used. Do not treat older archives or catalog hashes as this recovery point.
+
+1. Recover the missing local Phase 13.1 files without overwriting ongoing work. After owner confirmation, review ops/backup.ps1 and ops/backup.mjs. Use an owner-only local directory under LOCALAPPDATA outside Git, OneDrive and Docker contexts. Require direct verify-full, database-side TLS and read-only snapshot. Stop for separate pooler approval if direct verification fails.
+2. Capture custom dump, schema, password-free role attributes and memberships, inventories, ledgers and aggregate counts. Include grant options and role settings needed for fidelity. Validate every SHA-256 digest and record the manifest digest independently. Protect even schema files as sensitive. Logical dumps exclude storage object bytes, role passwords, provider infrastructure, external secrets, WAL and PITR. Managed ownership, extensions, Vault, Auth configuration and provider privileges require separate recovery procedures.
+3. Restore offline into isolated PostgreSQL 17 with outbound delivery disabled. Validate client/archive compatibility, provision disposable role equivalents, inspect extensions and restore logs, reconcile every discrepancy and compare preflight catalogs, ledgers and record digests. Never point workers at restored personal data. Use synthetic recipients for behavioral tests. Run the architecture rehearsal matrix before signing off. No complete-schema or recoverability claim.
+4. Before any approved change record exact 12 container IDs, image digests, restart counts, health, DNS, configuration references and rollback digests. Abort if baseline is incomplete. On regression stop new intake, disable new triggers and Auth destination, pause only new workers after leases settle, restore approved prior image/configuration and retain queues. Existing financial and lifecycle dispatchers stay intact. No Redis operations.
+5. Producer rollback.sql is scoped by owner search_path and retains queue data. Review residual role privileges, queue functions and optional projection before use. Do not run 004 down on populated matches or 003 down on sealed devices. They drop data. Prefer forward repair. Database recovery, historical replay and destructive reversal each require explicit approval.

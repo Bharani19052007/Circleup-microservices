@@ -25,7 +25,7 @@ function memberName(members, userId) {
   return m?.full_name || m?.username || m?.email || `${String(userId || "").slice(0, 8)}…`;
 }
 
-export function GroupExpensesDrawer({ groupId, members = [], currentUserId, isOwner = false, onOpenAddExpense, onSendChatCard, onPaySuggestion }) {
+export function GroupExpensesDrawer({ groupId, initialExpenseId = "", members = [], currentUserId, isOwner = false, onOpenAddExpense, onSendChatCard, onPaySuggestion }) {
   const queryClient = useQueryClient();
   const pushToast = useUiStore((s) => s.pushToast);
 
@@ -33,7 +33,7 @@ export function GroupExpensesDrawer({ groupId, members = [], currentUserId, isOw
   const [payerFilter, setPayerFilter] = useState("");
   const [fromDate, setFromDate] = useState("");
   const [busyId, setBusyId] = useState("");
-  const [expandedExpenseId, setExpandedExpenseId] = useState("");
+  const [expandedExpenseId, setExpandedExpenseId] = useState(initialExpenseId);
   const [receiptPreview, setReceiptPreview] = useState({ receiptId: "", url: "" });
 
   const detailsQuery = useQuery({

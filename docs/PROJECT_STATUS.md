@@ -476,3 +476,70 @@ CU-09 **Done** | CU-16 **None**. [Full test report](LIVEKIT_TEST_REPORT.md#phase
 ## Phase 9.3 emulator acceptance, 2026-12-29
 
 CU-09 Done | CU-16 None. UDP mux deployed and rolled back. See [the transport evidence](LIVEKIT_TEST_REPORT.md#phase-93-emulator-transport-2026-12-29). Android Chrome trusted the local CA. Auth GET /api/auth/test returned 200. The earlier /health 404 used the wrong route. Trusted VMnet8 guest access was accepted. ICE remains blocked and signed-in fixture sessions were unavailable.
+## Phase 13.1 · Local Notification verification · 30 December 2026
+
+Baseline d17a3c8. CU-71–CU-75 remain Done for Expense. CU-76–CU-80 remain Done for mock-sandbox Payment. No real-money or production acceptance is implied.
+
+| Ticket | Local evidence | Tracker status |
+|---|---|---|
+| CU-81 | PostgreSQL 17 migrations, forced RLS, pruning and rollback | Pending live acceptance |
+| CU-82 | Transactional producer fixtures, replay, retry, lease recovery, TLS, disabled Auth 007 | Pending live acceptance and owner integration |
+| CU-83 | Recipient REST and two Node processes with separate HTTP listeners and pools, reconnect | Pending live acceptance |
+| CU-84 | Category and mute rules, quiet hours, generic mock delivery and subscriptions | Pending browser and provider acceptance |
+| CU-85 | Member App center, navigation tests, lint and production build | Pending interactive desktop and mobile acceptance |
+
+Notification 15/15, Member App 22/22 and selected service regressions 34/34 across runs. Payment database test passed from its service directory. No shared migration or deployment. See [architecture and gates](NOTIFICATION_ARCHITECTURE.md), [API](NOTIFICATION_SERVICE_API.md) and [providers](NOTIFICATION_PROVIDER_SETUP.md).
+
+## Phase 13.1.1 local checkpoint
+
+Phase 13.1.1 verification on d17a3c8 passed 21 Notification, 56 service and 22 frontend tests with no skips in the selected runs. Desktop and Android-sized Chrome fixture checks, lint and build passed. CU-81 database hardening, CU-82 six producer hooks and owner checks, CU-83 two-process SSE, CU-84 encrypted devices and mock providers, and CU-85 browser UI all remain pending live acceptance. CU-71 to CU-80 remain Done within their verified scopes. See [gates and rollback](NOTIFICATION_ARCHITECTURE.md), [event and key matrix](NOTIFICATION_SERVICE_API.md) and [device key handling](NOTIFICATION_PROVIDER_SETUP.md).
+
+## Phase 13.2.1 report - 2026-12-31
+
+**NO-GO for database or runtime deployment.** Branch feature/notification-service at d17a3c8. Preserved pre-existing tracked and untracked changes. The Phase 13.1.1 result of 99 remains historical. Missing source prevents reconfirming it. Both surviving Notification proto copies match, but the canonical file is empty.
+
+| Gate | Evidence |
+|---|---|
+| Database | Direct IPv6, verified CA/hostname, server TLS 1.3 and read-only transaction. No Notification schema, role, relay queues or Auth 007 deployment evidence. No shared writes. |
+| Backup and restore | No backup ID. Owner confirmation pending. No restore, complete-schema migrations, replay, failure injection, rollback or parity proof. |
+| Runtime | Docker Desktop Linux engine pipe unavailable on both checks. No host listeners on 5008, 50058 or 50158. Existing REST ports 3002, 5000, 5001 and 5004-5007 also absent. Cannot attest identities, health, readiness or unchanged state for the expected 12. No container actions taken. |
+| Regression | Member App 23 passed, lint and build passed. Selected Auth 14, Group 52, Location 13, Expense 5, Payment 8 and Messaging 4 passed. One Messaging Redis test skipped. Different selection from prior 56. Original local, owners and peers suites failed to load with ERR_INVALID_PACKAGE_CONFIG. |
+| Offline | Ten new mock decision tests passed. No recipient JWT. Owner SQL, membership generations, actual duplicate delivery and provider races remain unverified. Location remains session-only. |
+| Packaging | Standalone review profile and combined Compose configuration validated. No image build. Seven proposed new containers. Diff whitespace check and local changed-file secret pattern scan passed. No guarantee of secret absence. |
+
+See [architecture, grants and SQL hashes](NOTIFICATION_ARCHITECTURE.md), [offline contract](NOTIFICATION_SERVICE_API.md), [device handling](NOTIFICATION_PROVIDER_SETUP.md) and [recovery](TWO_DAY_RECOVERY.md).
+
+Required sequence before deployment
+
+1. Obtain project-owner confirmation for a fresh private logical backup. Separately approve any pooler limitation if direct TLS fails. Recover missing source and validate the full prior suite, restore and complete-schema rehearsal.
+2. Resolve overly broad relay reads, migration replay, generation proof and managed Auth compatibility. Require database owner and each affected owner to sign off exact SQL hashes, role matrix, disabled triggers and destination, rollback evidence and maintenance window. Any Auth projection requires distinct approval. No managed hooks.
+3. Obtain explicit authorization for shared DDL and restricted login provisioning. Separately approve key and certificate provisioning, pinned image rollout and any existing process changes after a verified runtime snapshot.
+4. Obtain separate approvals for the offline RPC, lifecycle routing, individual producer captures, workers, frontend exposure and eventual real provider sends. Leave all disabled through this checkpoint.
+
+## Phase 13.2.1A - source recovery and local hardening, 2026-12-31
+
+**Local verification passed. Shared deployment remains on hold.** Branch feature/notification-service, HEAD d17a3c8. See [recovery inventory and role matrix](NOTIFICATION_ARCHITECTURE.md), [offline contract](NOTIFICATION_SERVICE_API.md) and [owner secrets and device gates](NOTIFICATION_PROVIDER_SETUP.md). No verified cause for file loss. Source recovery used earlier session outputs, matching proto copies and reconstruction from contracts. The original OneDrive revision was unavailable.
+
+### Regression reconciliation
+
+| Selection | Passed | Failed | Skipped | Unavailable |
+|---|---:|---:|---:|---:|
+| Notification, including ten offline decisions and PostgreSQL/TLS integration | 44 | 0 | 0 | 0 |
+| Historical service selection, including Payment database test from its service directory | 56 | 0 | 0 | 0 |
+| Additional nonoverlapping Auth, Group, Messaging and Payment suites | 60 | 0 | 0 | 0 |
+| Member App Node tests | 23 | 0 | 0 | 0 |
+| Final distinct automated cases | 183 | 0 | 0 | 0 |
+
+Historical 99 comprised 21 Notification, 56 service and 22 frontend. The later 129 comprised ten offline, 96 selected service and 23 frontend passes with one additional Redis skip. The current run used the historical files plus additional files once each. The historical 21 are covered by the current local, owners and peers suites. Do not sum previous totals. The 60 additional passes were Auth grpc-hardening (8), Group grpc-contract and account-lifecycle (47), Messaging account-revocation (2) and Payment gate3-directional-authz (3). The previously skipped Redis case used a temporary Redis 7 container. An initial sandbox loopback denial and a wrong-working-directory regression attempt were resolved by rerunning the affected tests in the proper local environment. Only final results are counted.
+
+Member App lint, production build and four browser fixture checkpoints passed. The browser checkpoints are outside the 183. Multi-process SSE ran against PostgreSQL. Clean lockfile install with lifecycle scripts disabled added 172 packages in a temporary directory. Existing workspace dependencies were preserved. Standalone and combined Compose configuration validated. No production image build or shared restore was performed.
+
+### Recorded runtime comparison
+
+All 12 IDs matched the last recorded service-specific baselines on circleup-network. Auth 5bbcf9f799a5, Group 544375dcd4f9, Location 8daf2b94b98e, Media cdf4fe6ec1b3, Messaging 6500ff9d569b, Expense 4a482fea33b0, Payment fec2df6a4867, cleanup worker 0c1605c8a9ed, LiveKit 4ae2e4f7b1be, LiveKit Redis 44cd5b06ce7b, WSS f83a9681ec67 and Messaging Redis 817669243f2e. Eleven healthy, worker running, all restart counters zero. All seven configured health endpoints returned 200 including Auth /api/auth/test. Messaging, Expense and Payment /ready returned 200. Host ports 5008, 50058 and 50158 were free. Existing containers were left untouched.
+
+### Proposed checkpoint and release gates
+
+Proposed subject `feat(notification): recover Phase 13 source and restrict owner decisions with replay-safe migrations`. The proposed path set is the reviewed Notification service tree excluding ops, the canonical proto, Notification Compose file, Auth 007 and Notification client and lifecycle integration, Group Notification key and allowlist edits, Member App Notification feature, worker, wiring and tests, and the five Notification and recovery documents. Exclude local backups, databases, fixtures, credentials and build output. No staging, commit or push. The private source archive includes the pre-existing ops scripts for preservation only.
+
+Before shared deployment obtain explicit project-owner backup authorization, verify direct TLS again, restore a fresh private dump into disposable PG17 and rehearse the complete schema including grants, defaults, role ownership and managed compatibility. Obtain source-owner acceptance of the SQL hashes, independent restricted logins and verifier provisioning. Separately approve Auth contact projection, credentials, TLS certificates, image digests, rollback window, membership generation semantics and live enablement. Keep all real provider sends and producer activation off. No shared database copy, DDL or role changes were made in this phase.

@@ -7,6 +7,7 @@ import { useTheme } from "../../../hooks/useTheme";
 import { useUiStore } from "../../../store/uiStore";
 import { useAuthStore } from "../../../store/authStore";
 import { authService } from "../../../services/authService";
+import { unbindDevice } from "../../notifications/unbind";
 import { extractApiError } from "../../../lib/utils";
 
 export function SettingsView() {
@@ -25,6 +26,12 @@ export function SettingsView() {
   const handleLogout = async () => {
     setBusyAction("logout");
     try {
+      const { user, accessToken } = useAuthStore.getState();
+      const removed = await unbindDevice({
+        base: import.meta.env.VITE_NOTIFICATION_URL, userId: user?.id, token: accessToken,
+        storage: window.localStorage, worker: navigator.serviceWorker, request: window.fetch.bind(window),
+      }).catch(() => false);
+      if (!removed) pushToast({ type: "error", message: "Browser notification removal could not be confirmed." });
       await authService.logout();
     } catch {
       // Clear local session regardless if token already expired

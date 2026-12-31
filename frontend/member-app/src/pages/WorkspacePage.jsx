@@ -38,6 +38,8 @@ import { PaymentRequestModal } from "../features/payments/components/PaymentRequ
 import { formatPaymentCardPreview } from "../features/payments/utils/paymentFormat";
 import { ProfileView } from "../features/profile/components/ProfileView";
 import { SettingsView } from "../features/settings/components/SettingsView";
+import { NotificationCenter } from "../features/notifications/NotificationCenter";
+import { destination } from "../features/notifications/destination";
 
 function getDirectPeerId(directPairKey, currentUserId) {
   if (!directPairKey || typeof directPairKey !== "string") return "";
@@ -50,6 +52,8 @@ function getDirectPeerId(directPairKey, currentUserId) {
 export function WorkspacePage() {
   const queryClient = useQueryClient();
   const { user, profile } = useAuthSession();
+  const [unread, setUnread] = useState(0);
+  const [focus, setFocus] = useState(null);
 
   const activeRailTab = useUiStore((s) => s.activeRailTab);
   const setActiveRailTab = useUiStore((s) => s.setActiveRailTab);
@@ -383,6 +387,7 @@ export function WorkspacePage() {
   }, [activeChat, activeConversationId, messagesByChat, activeGroupMediaQuery.data, activeGroupPinsQuery.data, currentUserId, memberNameMap]);
 
   const handleSelectChat = (chatId) => {
+    setFocus(null);
     setActiveChatId(chatId);
     setDrawerTab(null);
   };
@@ -499,10 +504,26 @@ export function WorkspacePage() {
 
   return (
     <AppShellLayout
+      unread={unread}
       user={profile || user}
       pendingInvitesCount={(invitationsQuery.data || []).length}
       mobileHideBottomNav={mobileInConversation}
     >
+      {import.meta.env.VITE_NOTIFICATION_URL && user?.id && <NotificationCenter
+        key={user.id} userId={user.id} groups={groups} setCount={setUnread}
+        open={activeRailTab === "notifications"}
+        navigate={n => {
+          const target = destination(n, groups, chats);
+          if (!target || target.tab === "events") return false;
+          setActiveRailTab(target.tab);
+          if (target.chat) handleSelectChat(target.chat);
+          if (target.drawer) {
+            setDrawerTab(target.drawer);
+            setFocus(n);
+          }
+          return true;
+        }}
+      />}
       {activeRailTab === "chats" && (
         <>
           <div className={mobileInConversation ? "hidden md:flex h-full" : "flex h-full w-full md:w-auto"}>
@@ -607,6 +628,7 @@ export function WorkspacePage() {
                       )}
                       {drawerTab === "expenses" && (
                         <GroupExpensesDrawer
+                          initialExpenseId={focus?.group_id === activeChat.id && focus.resource_type === "expense" ? focus.resource_id : ""}
                           groupId={activeChat.id}
                           members={activeGroupMembersQuery.data || []}
                           currentUserId={currentUserId}
@@ -632,6 +654,7 @@ export function WorkspacePage() {
                       )}
                       {drawerTab === "payments" && (
                         <GroupPaymentsDrawer
+                          focusId={focus?.group_id === activeChat.id && focus.resource_type === "payment_request" ? focus.resource_id : ""}
                           groupId={activeChat.id}
                           members={activeGroupMembersQuery.data || []}
                           currentUserId={currentUserId}

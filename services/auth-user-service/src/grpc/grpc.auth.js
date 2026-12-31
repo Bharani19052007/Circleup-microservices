@@ -54,6 +54,7 @@ const logGrpcEvent = (callerService, rpcMethod, requestId, statusCode, startedAt
 };
 
 const inboundKeys = new Map([
+    ["notification-service", "NOTIFICATION_TO_AUTH_GRPC_KEY"],
     ["expense-service", "EXPENSE_TO_AUTH_GRPC_KEY"],
     ["payment-service", "PAYMENT_TO_AUTH_GRPC_KEY"],
     ["group-service", "GROUP_TO_AUTH_GRPC_KEY"],
@@ -111,7 +112,7 @@ const withMediaOrMessagingServiceAuth = createMultiServiceAuthMiddleware([
     "media-service", "messaging-service"
 ]);
 const withGroupMediaOrMessagingServiceAuth = createMultiServiceAuthMiddleware([
-    "group-service", "media-service", "messaging-service", "expense-service", "payment-service"
+    "group-service", "media-service", "messaging-service", "expense-service", "payment-service", "notification-service"
 ]);
 
 export {

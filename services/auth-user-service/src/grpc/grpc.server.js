@@ -86,10 +86,12 @@ const validateGrpcServerConfig = (env = process.env) => {
         throw new Error("Invalid MESSAGING_TO_AUTH_GRPC_KEY configuration");
     }
 
-    for (const name of ["EXPENSE_TO_AUTH_GRPC_KEY", "AUTH_TO_EXPENSE_GRPC_KEY", "PAYMENT_TO_AUTH_GRPC_KEY", "AUTH_TO_PAYMENT_GRPC_KEY"]) {
+    for (const name of ["NOTIFICATION_TO_AUTH_GRPC_KEY", "AUTH_TO_NOTIFICATION_GRPC_KEY", "EXPENSE_TO_AUTH_GRPC_KEY", "AUTH_TO_EXPENSE_GRPC_KEY", "PAYMENT_TO_AUTH_GRPC_KEY", "AUTH_TO_PAYMENT_GRPC_KEY"]) {
         if (env[name] && !isValidHex64Key(env[name])) throw new Error("Invalid " + name);
     }
     assertDistinctServiceKeys([
+        ["NOTIFICATION_TO_AUTH_GRPC_KEY", env.NOTIFICATION_TO_AUTH_GRPC_KEY],
+        ["AUTH_TO_NOTIFICATION_GRPC_KEY", env.AUTH_TO_NOTIFICATION_GRPC_KEY],
         ["AUTH_TO_MESSAGING_GRPC_KEY", env.AUTH_TO_MESSAGING_GRPC_KEY],
         ["EXPENSE_TO_AUTH_GRPC_KEY", env.EXPENSE_TO_AUTH_GRPC_KEY],
         ["AUTH_TO_EXPENSE_GRPC_KEY", env.AUTH_TO_EXPENSE_GRPC_KEY],

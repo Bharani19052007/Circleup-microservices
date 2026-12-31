@@ -1,5 +1,6 @@
 import {
   MessageSquare,
+  Bell,
   MailCheck,
   Image as ImageIcon,
   MapPin,
@@ -16,6 +17,7 @@ import { cn } from "../lib/utils";
 
 const RAIL_ITEMS = [
   { id: "chats", label: "Chats", icon: MessageSquare },
+  ...(import.meta.env.VITE_NOTIFICATION_URL ? [{id:"notifications", label:"Alerts", icon:Bell}] : []),
   { id: "invitations", label: "Invites", icon: MailCheck },
   { id: "media", label: "Media", icon: ImageIcon },
   { id: "location", label: "Location", icon: MapPin },
@@ -24,6 +26,7 @@ const RAIL_ITEMS = [
 export function AppShellLayout({
   user,
   pendingInvitesCount = 0,
+  unread = 0,
   mobileHideBottomNav = false,
   children,
 }) {
@@ -70,6 +73,7 @@ export function AppShellLayout({
                   )}
                 >
                   <Icon className="h-5 w-5" />
+                  {item.id === "notifications" && unread > 0 && <span className="absolute -right-1 top-0 rounded-full bg-[var(--cu-accent)] px-1 text-xs text-white">{Math.min(unread,99)}</span>}
                   {item.id === "invitations" && pendingInvitesCount > 0 && (
                     <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-[var(--cu-accent)] px-1 text-[10px] font-bold text-white">
                       {pendingInvitesCount}
@@ -140,11 +144,12 @@ export function AppShellLayout({
                     type="button"
                     onClick={() => setActiveRailTab(item.id)}
                     className={cn(
-                      "relative flex flex-col items-center gap-0.5 rounded-lg px-3 py-1 text-[11px] font-medium",
+                      "relative flex flex-col items-center gap-0.5 rounded-lg px-1 py-1 text-[11px] font-medium",
                       isActive ? "text-[var(--cu-accent)]" : "text-[var(--cu-text-muted)]"
                     )}
                   >
                     <Icon className="h-4 w-4" />
+                    {item.id === "notifications" && unread > 0 && <span className="absolute -right-1 top-0 rounded-full bg-[var(--cu-accent)] px-1 text-xs text-white">{Math.min(unread,99)}</span>}
                     <span>{item.label}</span>
                   </button>
                 );

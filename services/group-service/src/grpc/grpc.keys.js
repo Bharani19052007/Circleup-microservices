@@ -3,6 +3,8 @@ import { timingSafeEqual } from "node:crypto";
 const HEX_KEY_REGEX = /^[a-fA-F0-9]{64}$/;
 
 export const DIRECTIONAL_KEY_NAMES = Object.freeze([
+    "NOTIFICATION_TO_GROUP_GRPC_KEY",
+    "GROUP_TO_NOTIFICATION_GRPC_KEY",
     "MEDIA_SERVICE_GRPC_KEY",
     "LOCATION_SERVICE_GRPC_KEY",
     "AUTH_TO_GROUP_GRPC_KEY",

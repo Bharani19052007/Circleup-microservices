@@ -1,0 +1,143 @@
+name: circleup-notifications
+x-runtime: &runtime
+  profiles: [notification-review]
+  build:
+    context: ./services/notification-service
+  image: circleup-notification:phase1321-candidate
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  restart: "no"
+  healthcheck:
+    test: ["CMD","node","src/readiness.js"]
+    interval: 30s
+    timeout: 8s
+    retries: 3
+services:
+  notification-service:
+    <<: *runtime
+    env_file:
+      - path: ${CU_NOTIFICATION_CONFIG:-./.unprovisioned}/notification/runtime.env
+        required: false
+    environment:
+      NOTIFICATION_BIND_HOST: 0.0.0.0
+      GRPC_HOST: 0.0.0.0
+      PORT: "5008"
+      GRPC_PORT: "50058"
+      AUTH_OWNER_HOST: notification-auth-owner
+      GROUP_OWNER_HOST: notification-group-owner
+      MESSAGING_OWNER_HOST: notification-messaging-owner
+      LOCATION_OWNER_HOST: notification-location-owner
+      EXPENSE_OWNER_HOST: notification-expense-owner
+      PAYMENT_OWNER_HOST: notification-payment-owner
+    volumes:
+      - type: bind
+        source: ${CU_NOTIFICATION_CONFIG:-./.unprovisioned}/notification/secrets
+        target: /run/notification
+        read_only: true
+        bind: {create_host_path: false}
+    ports: ["127.0.0.1:5008:5008"]
+    networks: [circleup, owners]
+  notification-auth-owner:
+    <<: *runtime
+    command: ["node","producer/start.js"]
+    env_file:
+      - path: ${CU_NOTIFICATION_CONFIG:-./.unprovisioned}/auth/runtime.env
+        required: false
+    environment:
+      NOTIFICATION_SOURCE: auth-user-service
+      OWNER_BIND_HOST: 0.0.0.0
+    volumes:
+      - type: bind
+        source: ${CU_NOTIFICATION_CONFIG:-./.unprovisioned}/auth/secrets
+        target: /run/notification
+        read_only: true
+        bind: {create_host_path: false}
+    networks: [owners]
+  notification-group-owner:
+    <<: *runtime
+    command: ["node","producer/start.js"]
+    env_file:
+      - path: ${CU_NOTIFICATION_CONFIG:-./.unprovisioned}/group/runtime.env
+        required: false
+    environment:
+      NOTIFICATION_SOURCE: group-service
+      OWNER_BIND_HOST: 0.0.0.0
+    volumes:
+      - type: bind
+        source: ${CU_NOTIFICATION_CONFIG:-./.unprovisioned}/group/secrets
+        target: /run/notification
+        read_only: true
+        bind: {create_host_path: false}
+    networks: [owners]
+  notification-messaging-owner:
+    <<: *runtime
+    command: ["node","producer/start.js"]
+    env_file:
+      - path: ${CU_NOTIFICATION_CONFIG:-./.unprovisioned}/messaging/runtime.env
+        required: false
+    environment:
+      NOTIFICATION_SOURCE: messaging-service
+      OWNER_BIND_HOST: 0.0.0.0
+    volumes:
+      - type: bind
+        source: ${CU_NOTIFICATION_CONFIG:-./.unprovisioned}/messaging/secrets
+        target: /run/notification
+        read_only: true
+        bind: {create_host_path: false}
+    networks: [owners]
+  notification-location-owner:
+    <<: *runtime
+    command: ["node","producer/start.js"]
+    env_file:
+      - path: ${CU_NOTIFICATION_CONFIG:-./.unprovisioned}/location/runtime.env
+        required: false
+    environment:
+      NOTIFICATION_SOURCE: location-service
+      OWNER_BIND_HOST: 0.0.0.0
+    volumes:
+      - type: bind
+        source: ${CU_NOTIFICATION_CONFIG:-./.unprovisioned}/location/secrets
+        target: /run/notification
+        read_only: true
+        bind: {create_host_path: false}
+    networks: [owners]
+  notification-expense-owner:
+    <<: *runtime
+    command: ["node","producer/start.js"]
+    env_file:
+      - path: ${CU_NOTIFICATION_CONFIG:-./.unprovisioned}/expense/runtime.env
+        required: false
+    environment:
+      NOTIFICATION_SOURCE: expense-service
+      OWNER_BIND_HOST: 0.0.0.0
+    volumes:
+      - type: bind
+        source: ${CU_NOTIFICATION_CONFIG:-./.unprovisioned}/expense/secrets
+        target: /run/notification
+        read_only: true
+        bind: {create_host_path: false}
+    networks: [owners]
+  notification-payment-owner:
+    <<: *runtime
+    command: ["node","producer/start.js"]
+    env_file:
+      - path: ${CU_NOTIFICATION_CONFIG:-./.unprovisioned}/payment/runtime.env
+        required: false
+    environment:
+      NOTIFICATION_SOURCE: payment-service
+      OWNER_BIND_HOST: 0.0.0.0
+    volumes:
+      - type: bind
+        source: ${CU_NOTIFICATION_CONFIG:-./.unprovisioned}/payment/secrets
+        target: /run/notification
+        read_only: true
+        bind: {create_host_path: false}
+    networks: [owners]
+networks:
+  circleup:
+    external: true
+    name: circleup-network
+  owners:
+    driver: bridge
+    # Outbound routes for verified PostgreSQL and Group's Supabase verifier. No host listeners.

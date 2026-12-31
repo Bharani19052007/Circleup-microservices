@@ -1,0 +1,29 @@
+syntax = "proto3";
+package circleup.notification.owner.v1;
+service NotificationOwner {
+  rpc Resolve (RecipientRequest) returns (RecipientDecision);
+  rpc CheckContext (ContextRequest) returns (RecipientDecision);
+  rpc AuthorizeDelivery (DeliveryRequest) returns (DeliveryProof);
+}
+message DeliveryRequest {
+  string user_id=1; string source=2; string event_id=3; string group_id=4;
+  string resource_id=5; string resource_type=6; string event_type=7;
+  DeliveryProof proof=8;
+}
+message DeliveryProof {
+  bool allowed=1; string expires=2; string occurred_at=3; string membership_id=4;
+  string tag=5; string email_tag=6; string phone_tag=7;
+}
+message RecipientRequest { string user_id = 1; repeated string event_ids = 2; }
+message Context { string event_id = 1; string group_id = 2; string occurred_at = 3; string membership_id = 4; }
+message ContextRequest { string user_id = 1; repeated Context items = 2; }
+message AuthorizedReference {
+  string event_id = 1;
+  string resource_id = 2;
+  string event_type = 3;
+  string group_id = 4;
+  string occurred_at = 5;
+  string membership_id = 6;
+  string resource_type = 7;
+}
+message RecipientDecision { repeated AuthorizedReference allowed = 1; }
