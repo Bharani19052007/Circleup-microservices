@@ -83,6 +83,14 @@ test('TLS loopback with public grpc-node fixtures',{skip:!process.env.CU_TEST_TL
     t.after(()=>mismatch.close())
     await assert.rejects(new Promise((resolve,reject)=>mismatch.SubmitEvent(event,{deadline:Date.now()+2000},
         (err,out)=>err?reject(err):resolve(out))),err=>[14,4].includes(err.code))
+    const untrusted=new Contract('127.0.0.1:'+port,grpc.credentials.createSsl(),
+        {'grpc.ssl_target_name_override':'waterzooi.test.google.be'})
+    t.after(()=>untrusted.close())
+    const untrustedMetadata=new grpc.Metadata()
+    untrustedMetadata.set('x-service-name','expense-service')
+    untrustedMetadata.set('x-service-key',env.EXPENSE_TO_NOTIFICATION_GRPC_KEY)
+    await assert.rejects(new Promise((resolve,reject)=>untrusted.SubmitEvent(event,untrustedMetadata,
+        {deadline:Date.now()+2000},(err,out)=>err?reject(err):resolve(out))),err=>[14,4].includes(err.code))
 })
 test('disposable postgres',{skip:!process.env.CU_TEST_PORT},async t=>{
     const config={host:'127.0.0.1',port:Number(process.env.CU_TEST_PORT),database:'cu13_disposable',user:'postgres',password:'fixture-only'}
