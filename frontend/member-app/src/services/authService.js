@@ -11,6 +11,21 @@ export const authService = {
     return data;
   },
 
+  async getOAuthConfig(redirectTo) {
+    const params = redirectTo ? { redirect_to: redirectTo } : undefined;
+    const { data } = await authHttp.get("/oauth/config", { params });
+    return data.data;
+  },
+
+  async completeOAuth(accessToken) {
+    const { data } = await authHttp.post(
+      "/oauth/complete",
+      {},
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    return data;
+  },
+
   async getMe() {
     const { data } = await authHttp.get("/me");
     return data.data;

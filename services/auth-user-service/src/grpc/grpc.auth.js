@@ -53,8 +53,16 @@ const logGrpcEvent = (callerService, rpcMethod, requestId, statusCode, startedAt
     }));
 };
 
-const createMultiServiceAuthMiddleware = (allowedServiceEnvEntries) => {
-    const allowedMap = new Map(allowedServiceEnvEntries);
+const inboundKeys = new Map([
+    ["expense-service", "EXPENSE_TO_AUTH_GRPC_KEY"],
+    ["payment-service", "PAYMENT_TO_AUTH_GRPC_KEY"],
+    ["group-service", "GROUP_TO_AUTH_GRPC_KEY"],
+    ["media-service", "MEDIA_TO_AUTH_GRPC_KEY"],
+    ["messaging-service", "MESSAGING_TO_AUTH_GRPC_KEY"]
+]);
+
+const createMultiServiceAuthMiddleware = (allowedServices) => {
+    const allowed = new Set(allowedServices);
 
     return (handler) => {
         return (call, callback) => {
@@ -73,7 +81,7 @@ const createMultiServiceAuthMiddleware = (allowedServiceEnvEntries) => {
                 callback(error, response);
             };
 
-            const envKey = callerService ? allowedMap.get(callerService) : null;
+            const envKey = callerService ? inboundKeys.get(callerService) : null;
             const authenticated = envKey
                 ? authenticateService(call, callerService, envKey)
                 : false;
@@ -85,31 +93,30 @@ const createMultiServiceAuthMiddleware = (allowedServiceEnvEntries) => {
                 });
             }
 
+            if (!allowed.has(callerService)) {
+                return wrappedCallback({
+                    code: grpc.status.PERMISSION_DENIED,
+                    message: "Service is not allowed to call this method"
+                });
+            }
+
             handler(call, wrappedCallback);
         };
     };
 };
 
-const createServiceAuthMiddleware = (serviceName, envKey) =>
-    createMultiServiceAuthMiddleware([[serviceName, envKey]]);
-
-const withGroupServiceAuth = createServiceAuthMiddleware(
-    "group-service",
-    "GROUP_TO_AUTH_GRPC_KEY"
-);
-
-const withMediaServiceAuth = createServiceAuthMiddleware(
-    "media-service",
-    "MEDIA_TO_AUTH_GRPC_KEY"
-);
-
+const withGroupServiceAuth = createMultiServiceAuthMiddleware(["group-service"]);
+const withMediaServiceAuth = createMultiServiceAuthMiddleware(["media-service"]);
 const withMediaOrMessagingServiceAuth = createMultiServiceAuthMiddleware([
-    ["media-service", "MEDIA_TO_AUTH_GRPC_KEY"],
-    ["messaging-service", "MESSAGING_TO_AUTH_GRPC_KEY"]
+    "media-service", "messaging-service"
+]);
+const withGroupMediaOrMessagingServiceAuth = createMultiServiceAuthMiddleware([
+    "group-service", "media-service", "messaging-service", "expense-service", "payment-service"
 ]);
 
 export {
     withGroupServiceAuth,
     withMediaServiceAuth,
-    withMediaOrMessagingServiceAuth
+    withMediaOrMessagingServiceAuth,
+    withGroupMediaOrMessagingServiceAuth
 };

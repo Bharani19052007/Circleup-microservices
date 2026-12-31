@@ -15,9 +15,9 @@ process.env.NODE_ENV = "test";
 process.env.MESSAGING_TO_AUTH_GRPC_KEY = "a".repeat(64);
 process.env.MESSAGING_TO_GROUP_GRPC_KEY = "b".repeat(64);
 
-const authClient = await import(`${SERVICE_DIR}/src/grpc/auth.client.js`);
-const groupClient = await import(`${SERVICE_DIR}/src/grpc/group.client.js`);
-const { loadProtoFile } = await import(`${SERVICE_DIR}/src/utils/grpcUtils.js`);
+const authClient = await import("../src/grpc/auth.client.js");
+const groupClient = await import("../src/grpc/group.client.js");
+const { loadProtoFile } = await import("../src/utils/grpcUtils.js");
 
 const USER_1 = "11111111-1111-4111-8111-111111111111";
 const GROUP_1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";

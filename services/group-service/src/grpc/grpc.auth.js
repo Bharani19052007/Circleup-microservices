@@ -18,14 +18,23 @@ const GROUP_ALL_METHODS = new Set([
     "/circleup.group.v1.GroupService/GetGroupRules"
 ]);
 
+const AUTH_ALLOWED_METHODS = new Set([
+    ...GROUP_ALL_METHODS,
+    "/circleup.group.v1.GroupService/NotifyAccountLifecycle"
+]);
+
 const MESSAGING_ALLOWED_METHODS = new Set([
     "/circleup.group.v1.GroupService/CheckGroupExists",
     "/circleup.group.v1.GroupService/CheckMembership"
 ]);
 
 const SERVICE_ALLOWLISTS = new Map([
+    ["expense-service", new Set(["CheckMembership", "CheckFeatureEnabled", "CheckGroupMemberships"]
+        .map(method => "/circleup.group.v1.GroupService/" + method))],
+    ["payment-service", new Set(["CheckMembership", "CheckFeatureEnabled", "CheckGroupMemberships"]
+        .map(method => "/circleup.group.v1.GroupService/" + method))],
     ["media-service", GROUP_ALL_METHODS],
-    ["auth-user-service", GROUP_ALL_METHODS],
+    ["auth-user-service", AUTH_ALLOWED_METHODS],
     ["location-service", new Set(["/circleup.group.v1.GroupService/CheckMembership"])],
     ["messaging-service", MESSAGING_ALLOWED_METHODS]
 ]);
@@ -79,6 +88,8 @@ export function validateGroupAuthConfig(env = process.env) {
     );
 
     return {
+        expenseKey: assertDistinctHexKey("EXPENSE_TO_GROUP_GRPC_KEY", env.EXPENSE_TO_GROUP_GRPC_KEY?.trim(), { env }),
+        paymentKey: assertDistinctHexKey("PAYMENT_TO_GROUP_GRPC_KEY", env.PAYMENT_TO_GROUP_GRPC_KEY?.trim(), { env }),
         mediaServiceKey,
         locationServiceKey: locationServiceKey || null,
         authServiceKey: authServiceKey || null,
@@ -92,6 +103,8 @@ export function createAuthenticateCall(env = process.env, authClient = supabaseA
     const refreshKeys = (targetEnv = env) => {
         const config = validateGroupAuthConfig(targetEnv);
         keyMap.clear();
+        if (config.expenseKey) keyMap.set("expense-service", config.expenseKey);
+        if (config.paymentKey) keyMap.set("payment-service", config.paymentKey);
         keyMap.set("media-service", config.mediaServiceKey);
         if (config.locationServiceKey) {
             keyMap.set("location-service", config.locationServiceKey);

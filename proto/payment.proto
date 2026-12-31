@@ -1,0 +1,72 @@
+syntax = "proto3";
+
+package circleup.payment.v1;
+
+// =========================================================================
+// PAYMENT SERVICE (Internal gRPC — Port 50057)
+// Phase 12.1 local contract. Disabled until Phase 12.2 cutover approvals.
+// Existing ports: auth=50051, group=50052, location=50053, media=50054,
+//                 messaging=50055, expense=50056.
+// =========================================================================
+
+service PaymentService {
+    // Service-only (group-service -> payment-service, GROUP_TO_PAYMENT_GRPC_KEY).
+    rpc GetGroupPaymentSummary (GetGroupPaymentSummaryRequest)
+        returns (GetGroupPaymentSummaryResponse);
+
+    // Service-only (group-service or auth-user-service). Checks whether a user has
+    // pending/processing payments or pending refunds before destructive actions.
+    rpc CheckUserHasPendingPayments (CheckUserHasPendingPaymentsRequest)
+        returns (CheckUserHasPendingPaymentsResponse);
+
+    // Service-only (auth-user-service -> payment-service, AUTH_TO_PAYMENT_GRPC_KEY).
+    // Preserves immutable payment history; tracks monotonic account lifecycle version.
+    rpc NotifyAccountLifecycle (NotifyAccountLifecycleRequest)
+        returns (NotifyAccountLifecycleResponse);
+}
+
+message GetGroupPaymentSummaryRequest {
+    string group_id = 1;
+    string currency = 2;
+}
+
+message GetGroupPaymentSummaryResponse {
+    string group_id = 1;
+    string currency = 2;
+    int32 pending_request_count = 3;
+    int32 confirmed_transaction_count = 4;
+    int64 confirmed_volume_minor = 5;
+    int64 refunded_volume_minor = 6;
+}
+
+message CheckUserHasPendingPaymentsRequest {
+    string user_id = 1;
+    optional string group_id = 2;
+}
+
+message CheckUserHasPendingPaymentsResponse {
+    bool has_pending = 1;
+    int32 pending_requests_count = 2;
+    int32 pending_refunds_count = 3;
+}
+
+enum AccountLifecycleStatus {
+    ACCOUNT_LIFECYCLE_STATUS_UNSPECIFIED = 0;
+    ACTIVE = 1;
+    SUSPENDED = 2;
+    DELETED = 3;
+}
+
+message NotifyAccountLifecycleRequest {
+    string event_id = 1;
+    string user_id = 2;
+    AccountLifecycleStatus status = 3;
+    uint64 account_version = 4;
+    string occurred_at = 5;
+}
+
+message NotifyAccountLifecycleResponse {
+    bool accepted = 1;
+    bool duplicate = 2;
+    bool stale = 3;
+}

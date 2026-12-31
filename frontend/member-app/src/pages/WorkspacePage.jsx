@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AnimatePresence, motion } from "framer-motion";
-import { Image as ImageIcon, Link2, MapPin, ShieldCheck, UsersRound, X } from "lucide-react";
+import { CreditCard, Image as ImageIcon, Link2, MapPin, ReceiptIndianRupee, ShieldCheck, UsersRound, X } from "lucide-react";
 
 import { AppShellLayout } from "../layouts/AppShellLayout";
 import { useAuthSession } from "../hooks/useAuthSession";
@@ -29,6 +29,13 @@ import { MediaLightbox } from "../features/media/components/MediaLightbox";
 import { LocationDrawer } from "../features/location/components/LocationDrawer";
 import { ShareLocationModal } from "../features/location/components/ShareLocationModal";
 import { CreatePinModal } from "../features/location/components/CreatePinModal";
+import { GroupExpensesDrawer } from "../features/expenses/components/GroupExpensesDrawer";
+import { AddExpenseModal } from "../features/expenses/components/AddExpenseModal";
+import { expenseService } from "../services/expenseService";
+import { formatExpenseCardPreview, isCardId } from "../features/expenses/utils/splitMath";
+import { GroupPaymentsDrawer } from "../features/payments/components/GroupPaymentsDrawer";
+import { PaymentRequestModal } from "../features/payments/components/PaymentRequestModal";
+import { formatPaymentCardPreview } from "../features/payments/utils/paymentFormat";
 import { ProfileView } from "../features/profile/components/ProfileView";
 import { SettingsView } from "../features/settings/components/SettingsView";
 
@@ -67,6 +74,8 @@ export function WorkspacePage() {
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [shareLocOpen, setShareLocOpen] = useState(false);
   const [dropPinOpen, setDropPinOpen] = useState(false);
+  const [addExpenseOpen, setAddExpenseOpen] = useState(false);
+  const [paymentModalState, setPaymentModalState] = useState({ open: false, prefill: null });
   const [lightboxMedia, setLightboxMedia] = useState(null);
 
   const currentUserId = profile?.id || user?.id || "";
@@ -159,7 +168,7 @@ export function WorkspacePage() {
         role: g.role,
         description: g.description,
         subtitle: g.description || "CircleUp Group",
-        lastPreview: lastMsg?.text || conv?.lastMessagePreview || g.description || "Group collaboration workspace",
+        lastPreview: formatPaymentCardPreview(formatExpenseCardPreview(lastMsg?.text || conv?.lastMessagePreview)) || g.description || "Group collaboration workspace",
         lastTimestamp: lastMsg?.createdAt || conv?.lastMessageAt || g.updated_at || g.created_at,
         unreadCount: conv?.unreadCount || 0,
         pinned: Boolean(conv?.pinnedAt),
@@ -191,7 +200,7 @@ export function WorkspacePage() {
           kind: "direct",
           name: resolvedName,
           subtitle: isOnline ? "Online" : "Direct conversation",
-          lastPreview: lastMsg?.text || conv.lastMessagePreview || (isOnline ? "Online" : "Tap to message"),
+          lastPreview: formatPaymentCardPreview(formatExpenseCardPreview(lastMsg?.text || conv.lastMessagePreview)) || (isOnline ? "Online" : "Tap to message"),
           lastTimestamp: lastMsg?.createdAt || conv.lastMessageAt || conv.updatedAt,
           unreadCount: conv.unreadCount || 0,
           pinned: Boolean(conv.pinnedAt),
@@ -273,6 +282,61 @@ export function WorkspacePage() {
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => document.removeEventListener("visibilitychange", onVisibilityChange);
   }, [activeConversationId, maxSeqByChat]);
+
+  const watchedGroup = activeChat?.kind === "group" ? activeChat.groupId || activeChat.id : null;
+  useEffect(() => {
+    if (!currentUserId || !isCardId(watchedGroup)) return;
+    let controller = null;
+    let revision;
+    let timer;
+    let disposed = false;
+
+    function stopCurrent() {
+      controller?.abort();
+      controller = null;
+      clearTimeout(timer);
+      timer = null;
+    }
+
+    async function poll() {
+      if (disposed || document.visibilityState === "hidden") return;
+      controller = new AbortController();
+      const { signal } = controller;
+      try {
+        const event = await expenseService.watch(watchedGroup, revision, signal);
+        if (disposed || signal.aborted || event?.groupId !== watchedGroup || !isCardId(event.revision)) return;
+        if (revision !== event.revision) {
+          revision = event.revision;
+          void queryClient.invalidateQueries({ queryKey: ["expenses", watchedGroup] });
+        }
+        timer = setTimeout(poll, 350);
+      } catch (error) {
+        if (disposed || signal.aborted) return;
+        if ([401, 403].includes(error.response?.status)) {
+          void queryClient.invalidateQueries({ queryKey: ["expenses", watchedGroup] });
+          return;
+        }
+        timer = setTimeout(poll, 15000);
+      }
+    }
+
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") {
+        stopCurrent();
+      } else if (!disposed) {
+        stopCurrent();
+        void poll();
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibility);
+    if (document.visibilityState !== "hidden") void poll();
+    return () => {
+      disposed = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      stopCurrent();
+    };
+  }, [watchedGroup, currentUserId, queryClient]);
 
   const activeMessages = useMemo(() => {
     if (!activeChat) return [];
@@ -487,6 +551,8 @@ export function WorkspacePage() {
                   onUploadImage={handleComposerUploadImage}
                   onOpenShareLocation={() => setShareLocOpen(true)}
                   onOpenDropPin={() => setDropPinOpen(true)}
+                  onOpenAddExpense={() => setAddExpenseOpen(true)}
+                  onOpenPaymentModal={() => setPaymentModalState({ open: true, prefill: null })}
                   onOpenMediaPreview={(m) => setLightboxMedia(m)}
                 />
 
@@ -504,11 +570,17 @@ export function WorkspacePage() {
                           {drawerTab === "info" && <ShieldCheck className="h-4 w-4 text-[var(--cu-accent)]" />}
                           {drawerTab === "media" && <ImageIcon className="h-4 w-4 text-[var(--cu-accent)]" />}
                           {drawerTab === "location" && <MapPin className="h-4 w-4 text-[var(--cu-accent)]" />}
+                          {drawerTab === "expenses" && <ReceiptIndianRupee className="h-4 w-4 text-[var(--cu-accent)]" />}
+                          {drawerTab === "payments" && <CreditCard className="h-4 w-4 text-[var(--cu-accent)]" />}
                           <h3 className="text-sm font-bold text-[var(--cu-text)]">
                             {drawerTab === "info"
                               ? "Group Info & Members"
                               : drawerTab === "media"
                               ? "Media Gallery"
+                              : drawerTab === "expenses"
+                              ? "Group Expenses"
+                              : drawerTab === "payments"
+                              ? "Group Payments (Test)"
                               : "Live Location & Pins"}
                           </h3>
                         </div>
@@ -526,10 +598,45 @@ export function WorkspacePage() {
                         <GroupInfoDrawer
                           group={activeChat.raw}
                           currentUserId={currentUserId}
+                          onOpenExpensesTab={() => setDrawerTab("expenses")}
                           onGroupRemoved={() => {
                             setDrawerTab(null);
                             setActiveChatId(null);
                           }}
+                        />
+                      )}
+                      {drawerTab === "expenses" && (
+                        <GroupExpensesDrawer
+                          groupId={activeChat.id}
+                          members={activeGroupMembersQuery.data || []}
+                          currentUserId={currentUserId}
+                          isOwner={isOwnerOfActiveGroup}
+                          onOpenAddExpense={() => setAddExpenseOpen(true)}
+                          onSendChatCard={(text) => handleSendMessage(text)}
+                          onPaySuggestion={(suggestion) => {
+                            const major = (BigInt(suggestion.amountMinor) / 100n).toString();
+                            const rem = (BigInt(suggestion.amountMinor) % 100n).toString().padStart(2, "0");
+                            setPaymentModalState({
+                              open: true,
+                              prefill: {
+                                mode: suggestion.fromUserId === currentUserId ? "pay" : "request",
+                                counterpartyId: suggestion.fromUserId === currentUserId ? suggestion.toUserId : suggestion.fromUserId,
+                                amount: `${major}.${rem}`,
+                                currency: suggestion.currency,
+                                description: `Expense balance (${suggestion.currency})`,
+                                fromExpense: true,
+                              },
+                            });
+                          }}
+                        />
+                      )}
+                      {drawerTab === "payments" && (
+                        <GroupPaymentsDrawer
+                          groupId={activeChat.id}
+                          members={activeGroupMembersQuery.data || []}
+                          currentUserId={currentUserId}
+                          isOwner={isOwnerOfActiveGroup}
+                          onOpenRequestModal={(prefill) => setPaymentModalState({ open: true, prefill })}
                         />
                       )}
                       {drawerTab === "media" && (
@@ -651,7 +758,7 @@ export function WorkspacePage() {
         </div>
       )}
 
-      {activeRailTab === "profile" && <ProfileView profile={profile || user} />}
+      {activeRailTab === "profile" && <ProfileView profile={profile || user} authUser={user} />}
       {activeRailTab === "settings" && <SettingsView />}
 
       {/* Modals */}
@@ -708,6 +815,29 @@ export function WorkspacePage() {
               queryClient.invalidateQueries({ queryKey: ["location", "pins", gid] });
             }}
           />
+          {activeChat?.kind === "group" && (
+            <>
+              <AddExpenseModal
+                key={`${activeChat.id}-${addExpenseOpen}`}
+                open={addExpenseOpen}
+                onClose={() => setAddExpenseOpen(false)}
+                groupId={activeChat.id}
+                members={activeGroupMembersQuery.data || []}
+                currentUserId={currentUserId}
+                onSendChatCard={(text) => handleSendMessage(text)}
+              />
+              <PaymentRequestModal
+                key={`pay-${activeChat.id}-${paymentModalState.open}`}
+                open={paymentModalState.open}
+                onClose={() => setPaymentModalState({ open: false, prefill: null })}
+                groupId={activeChat.id}
+                members={activeGroupMembersQuery.data || []}
+                currentUserId={currentUserId}
+                prefill={paymentModalState.prefill}
+                onSendChatCard={(text) => handleSendMessage(text)}
+              />
+            </>
+          )}
         </>
       )}
 

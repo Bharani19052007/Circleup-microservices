@@ -427,3 +427,41 @@ When approved, `docker-compose.yml` adds:
 | **M3 — Socket.IO Real-Time Engine** | Handshake JWT auth, room join guard, `message:send`, `delivered`/`read`, `typing`, `presence`, `conversation:sync` | Automated Socket.IO integration tests: unauthorized room rejection, persist-before-broadcast, reconnect gap sync, multi-tab presence |
 | **M4 — Internal gRPC Cleanup Hooks** | `messaging.server.js` (:50055) + coordinated Auth/Group allowlist updates | Ephemeral TLS cert tests verifying directional keys, RPC allowlists, and immediate socket eviction |
 | **M5 — Docker & Frontend Integration** | `messaging-service` Dockerfile/Compose + swap `frontend/member-app/src/features/chats/chatTransport.js` from local preview to live `:5005` REST + Socket.IO client | Live Docker stack checks (`npm run test:integration` extension) + Vite build + Chrome browser E2E verification |
+
+---
+
+## 12. Phase 8 Distributed Messaging Redis Implementation (Opt-In)
+
+Implemented behind `MESSAGING_REDIS_ENABLED=true` (default `false` preserves single-instance in-memory mode identically). Deployed via separate [compose.messaging-redis.yaml](../../compose.messaging-redis.yaml) (`redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe`, internal `circleup-network` only, zero published ports, `--maxmemory 192mb --maxmemory-policy noeviction` — upgraded from `volatile-ttl` in Phase 9 so short-TTL rate-limit keys cannot be evicted and silently reset under memory pressure — private `MESSAGING_REDIS_PASSWORD` from gitignored `.env.messaging-redis`). Never share LiveKit's revocation Redis.
+
+### Client Separation & Transports
+- `pubClient` / `subClient`: Dedicated Socket.IO `@socket.io/redis-adapter@8.3.0` Pub/Sub connections (`key: <prefix>socket.io`).
+- `cmdClient`: Separate command connection for presence, typing, rate limiting, and `/ready` `PING`.
+- **Sticky sessions**: Prefer `transports: ["websocket"]`. When HTTP long-polling is enabled behind a proxy/load balancer across ≥ 2 replicas, enforce `sid`/cookie sticky sessions so polling requests hit the owning replica.
+
+### Redis Key Structure & Expiration (default prefix `cu:msg:`)
+| Key pattern | Type | Expiry | Purpose |
+|---|---|---|---|
+| `cu:msg:socket.io*` | Pub/Sub | Ephemeral | Socket.IO room & user-room fan-out across replicas |
+| `cu:msg:presence:user:<userId>` | Hash | Per-field `<expiresAtMs>:<instanceId>` + safety hash `EX` | Multi-device/multi-instance presence; expired fields pruned atomically on connect, heartbeat, disconnect, and read |
+| `cu:msg:presence:last_seen:<userId>` | String | `EX 86400` | Privacy-gated last-seen timestamp |
+| `cu:msg:presence:grace:<userId>` | String | `PX <offlineGraceMs>` | Cross-instance disconnect grace cancellation token |
+| `cu:msg:typing:<convId>:<userId>` | String | `PX <expireMs>` (5000ms) | Ephemeral typing flag (never persisted to PostgreSQL) |
+| `cu:msg:typing_throttle:<convId>:<userId>` | String | `PX <minEmitIntervalMs>` (1000ms) | Atomic `SET NX PX` typing event throttle |
+| `cu:msg:rl:ws:<bucket>:<subject>` | String | `PEXPIRE <windowMs>` | Atomic Lua socket limits (`ws:connect`, `conversation:join`, `message:send`, `receipt`, `typing`, `conversation:sync`, `auth:refresh`) |
+| `cu:msg:rl:http:<name>:<subject>` | String | `PEXPIRE <windowMs>` | Atomic Lua REST limits (`global`, `read`, `write`) |
+
+### Failure & Outage Behavior
+- **Authentication / authorization:** Always fail-closed (`CheckUserStatus`, `GroupService.CheckMembership`, PostgreSQL `messaging_app` RLS).
+- **Security-critical rate limits** (`ws:connect`, `auth:refresh`, `message:send`, `conversation:join`, `receipt`, `conversation:sync`, HTTP `global`/`read`/`write`): Bounded by `withRedisTimeout` and fail **closed** with `503 RATE_LIMIT_UNAVAILABLE` on Redis outage, timeout, or `OOM` (never silently bypass limits).
+- **Presence & typing** (`typing` bucket): Degrade safely without crashing sockets or blocking PostgreSQL persistence.
+- **`GET /ready`:** Reports `database` (`UP`/`DOWN`) and `redis` (`DISABLED`/`UP`/`DOWN`); returns `503 NOT_READY` whenever Redis is enabled and down. `GET /health` remains fast liveness (`200`).
+- **PostgreSQL** remains the sole authoritative store for messages, sequences, receipts, and idempotency. In Phase 9, `messaging.service.js`/`conversation.repository.js` switched group conversation sync to migration `003`'s `SECURITY DEFINER` `sync_verified_group_conversation` RPC (fixing `42501` under `messaging_app` RLS for second members; falls back strictly on `42883` for legacy `001+002`-only test DBs).
+
+### Auth & Messaging Revocation Note (Phase 9 Local Readiness)
+- Auth `003_proposed_account_lifecycle_outbox.sql` + `server.js` `AUTH_LIFECYCLE_OUTBOX_ENABLED` hook remain disabled/unapplied pending DB-owner approval.
+- Phase 9 implemented local-only durable Auth-to-Messaging revocation: canonical `proto/messaging.proto` (+ copies), proposed unapplied `services/messaging-service/migrations/004_proposed_account_lifecycle.sql` (`PENDING` → `COMPLETED` ledger, monotonic `account_version`, stale `ACTIVE` protection), `src/services/accountRevocation.js` (authoritative DB + Redis revocation marker, fail-closed on Redis outage, clears stale local cache on cross-replica reactivation), `src/grpc/messaging.server.js` (one-way TLS, distinct `AUTH_TO_MESSAGING_GRPC_KEY`, allowlist), and optional hooks in `socket.server.js` (`io.in(room).disconnectSockets(true)` on revoke) and `auth.middleware.js`. Live `server.js` wiring, Auth-side `messaging.client.js`, `AUTH_TO_MESSAGING_GRPC_KEY`, Messaging TLS cert, and `004` DB application await explicit approval. Asynchronous pre-notification blind window remains documented (not zero-delay).
+- Combined real PG18 (`messaging_app` + RLS + `001..004`) + Redis 7 (`noeviction`) two-instance E2E suite passed `28/28`.
+
+### Rollback Procedure
+Set `MESSAGING_REDIS_ENABLED=false` and recreate `messaging-service` (automatically reverts to single-instance in-memory mode with zero DB changes). Stop/remove `compose.messaging-redis.yaml` only if decommissioning distributed mode; LiveKit Redis and PostgreSQL are unaffected.

@@ -181,6 +181,10 @@ test("chatTransport handles optimistic send/retry/discard, reconnect sync, recei
   sock.connect();
   await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(chatStore.getState().messagesByChat[CONV_1].map((m) => m.seq), [1, 2]);
+  for (const event of ["message:delivered", "message:read"]) {
+    assert.ok(sock.emitted.some(({ ev, payload }) =>
+      ev === event && payload.conversationId === CONV_1 && payload.upToSeq === 2));
+  }
 
   // Optimistic send failure marks bubble failed, then retry reuses exact clientMsgId and succeeds
   await assert.rejects(() => transport.sendMessage(CONV_1, { text: "Retryable msg" }), /Transaction rolled back/);

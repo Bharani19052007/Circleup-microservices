@@ -6,6 +6,8 @@ import {
   Image as ImageIcon,
   MapPin,
   Navigation,
+  ReceiptIndianRupee,
+  CreditCard,
   X,
   Loader2,
 } from "lucide-react";
@@ -18,6 +20,8 @@ export function MessageComposer({
   onUploadImage,
   onOpenShareLocation,
   onOpenDropPin,
+  onOpenAddExpense,
+  onOpenPaymentModal,
   onTypingStart,
   onTypingStop,
 }) {
@@ -122,9 +126,33 @@ export function MessageComposer({
             <MapPin className="h-4 w-4 text-[var(--cu-accent)]" />
             <span>Drop location pin</span>
           </button>
+          <button
+            type="button"
+            disabled={!isGroup}
+            onClick={() => {
+              setShowAttach(false);
+              onOpenAddExpense?.();
+            }}
+            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-[var(--cu-text)] transition hover:bg-[var(--cu-surface-hover)] disabled:opacity-45 cursor-pointer"
+          >
+            <ReceiptIndianRupee className="h-4 w-4 text-[var(--cu-accent)]" />
+            <span>Split expense</span>
+          </button>
+          <button
+            type="button"
+            disabled={!isGroup}
+            onClick={() => {
+              setShowAttach(false);
+              onOpenPaymentModal?.();
+            }}
+            className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm text-[var(--cu-text)] transition hover:bg-[var(--cu-surface-hover)] disabled:opacity-45 cursor-pointer"
+          >
+            <CreditCard className="h-4 w-4 text-[var(--cu-accent)]" />
+            <span>Pay / Request (Test)</span>
+          </button>
           {!isGroup && (
             <p className="px-3 py-1 text-[11px] text-[var(--cu-text-subtle)]">
-              Media &amp; location sharing require a CircleUp group.
+              Media, location, expenses &amp; payments require a CircleUp group.
             </p>
           )}
         </div>

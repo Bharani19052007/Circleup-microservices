@@ -29,6 +29,7 @@ const GATEWAY_ALLOWED_METHODS = new Set([
 ]);
 
 const SERVICE_ALLOWLISTS = new Map([
+    ["expense-service", new Set(["/circleup.media.v1.MediaService/GetGroupMedia"])],
     ["group-service", GROUP_ALLOWED_METHODS],
     ["api-gateway", GATEWAY_ALLOWED_METHODS]
 ]);
@@ -55,7 +56,10 @@ const validateMediaAuthConfig = (env = process.env) => {
         throw new Error("GATEWAY_TO_MEDIA_GRPC_KEY must be a valid 64-character hex key");
     }
 
+    const expenseKey = env.EXPENSE_TO_MEDIA_GRPC_KEY?.trim();
+    if (expenseKey && !isValidHex64Key(expenseKey)) throw new Error("Invalid EXPENSE_TO_MEDIA_GRPC_KEY");
     assertDistinctServiceKeys([
+        ["EXPENSE_TO_MEDIA_GRPC_KEY", expenseKey],
         ["GROUP_TO_MEDIA_GRPC_KEY", groupKey],
         ["GATEWAY_TO_MEDIA_GRPC_KEY", gatewayKey],
         ["MEDIA_SERVICE_GRPC_KEY", env.MEDIA_SERVICE_GRPC_KEY],
@@ -63,15 +67,16 @@ const validateMediaAuthConfig = (env = process.env) => {
     ]);
 
     return {
-        groupKey,
+        expenseKey, groupKey,
         gatewayKey: gatewayKey || null
     };
 };
 
 const createMediaAuthMiddleware = (env = process.env) => {
     const getKeys = () => {
-        const { groupKey, gatewayKey } = validateMediaAuthConfig(env);
+        const { groupKey, gatewayKey, expenseKey } = validateMediaAuthConfig(env);
         const keyMap = new Map([["group-service", groupKey]]);
+        if (expenseKey) keyMap.set("expense-service", expenseKey);
         if (gatewayKey) {
             keyMap.set("api-gateway", gatewayKey);
         }

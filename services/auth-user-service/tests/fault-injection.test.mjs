@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -11,20 +11,21 @@ process.env.SUPABASE_URL ||= "https://example.supabase.co";
 process.env.SUPABASE_SERVICE_ROLE_KEY ||= "sb_secret_test_placeholder";
 process.env.SUPABASE_PUBLISHABLE_KEY ||= "sb_publishable_test_placeholder";
 
+const toUrl = (p) => pathToFileURL(p).href;
 const {
     deleteAccount,
     suspendAccount,
     reactivateAccount
-} = await import(`${SERVICE_DIR}/src/services/auth.service.js`);
+} = await import(toUrl(`${SERVICE_DIR}/src/services/auth.service.js`));
 const {
     deleteAccountController,
     suspendAccountController
-} = await import(`${SERVICE_DIR}/src/controllers/auth.controller.js`);
-const { AppError } = await import(`${SERVICE_DIR}/src/utils/errors.js`);
+} = await import(toUrl(`${SERVICE_DIR}/src/controllers/auth.controller.js`));
+const { AppError } = await import(toUrl(`${SERVICE_DIR}/src/utils/errors.js`));
 const {
     stopUserLocationSharing,
     closeLocationClient
-} = await import(`${SERVICE_DIR}/src/grpc/client/location.client.js`);
+} = await import(toUrl(`${SERVICE_DIR}/src/grpc/client/location.client.js`));
 
 const ADMIN_1 = "11111111-1111-4111-8111-111111111111";
 const ADMIN_2 = "22222222-2222-4222-8222-222222222222";

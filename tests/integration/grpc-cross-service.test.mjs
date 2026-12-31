@@ -1,8 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import {
+    ENDPOINTS,
     PROBE_UUID,
     createExpiredJwt,
+    httpRequest,
     isIsolatedIntegrationEnabled,
     isLocationMediaE2eEnabled,
     runInContainer
@@ -108,7 +111,7 @@ test("gRPC Group -> Auth & Media & Location: TLS, service auth, allowlists, batc
                 }
             }
 
-            // Unauthorized caller RPC isolation: group-service calling Media-only GetUserDetails on Auth -> UNAUTHENTICATED
+            // Unauthorized caller RPC isolation: group-service calling Media-only GetUserDetails on Auth -> PERMISSION_DENIED
             const authPkg = grpc.loadPackageDefinition(protoLoader.loadSync("/app/proto/auth.proto", { keepCase: true, longs: String, enums: String, defaults: true, oneofs: true })).circleup.auth.v1;
             const authRaw = new authPkg.AuthService("auth-user-service:50051", grpc.credentials.createSsl(fs.readFileSync("/app/certs/circleup-ca.pem")));
             const grpAuthMeta = new grpc.Metadata();
@@ -149,7 +152,7 @@ test("gRPC Group -> Auth & Media & Location: TLS, service auth, allowlists, batc
     assert.equal(res.mediaInvalidUuid.statusCode, 400);
     assert.equal(res.locLiveExpiredJwt.statusCode, 401);
     assert.equal(res.locPinsExpiredJwt.statusCode, 401);
-    assert.equal(res.groupUnauthorizedAuthRpc.code, 16);
+    assert.equal(res.groupUnauthorizedAuthRpc.code, 7);
     assert.equal(res.wrongMediaKey.code, 16);
 });
 
@@ -180,7 +183,7 @@ test("gRPC Media -> Auth & Group and Location -> Group: TLS, auth, allowlists, a
                 out.groupExpiredJwt = { statusCode: err.statusCode, code: err.code };
             }
 
-            // Unauthorized RPC: media-service calling Group-only GetUserProfile on Auth -> UNAUTHENTICATED
+            // Unauthorized RPC: media-service calling Group-only GetUserProfile on Auth -> PERMISSION_DENIED
             const authPkg = grpc.loadPackageDefinition(protoLoader.loadSync("/app/src/proto/auth.proto", { keepCase: true, longs: String, enums: String, defaults: true, oneofs: true })).circleup.auth.v1;
             const authRaw = new authPkg.AuthService("auth-user-service:50051", grpc.credentials.createSsl(fs.readFileSync("/app/certs/circleup-ca.pem")));
             const medMeta = new grpc.Metadata();
@@ -201,7 +204,7 @@ test("gRPC Media -> Auth & Group and Location -> Group: TLS, auth, allowlists, a
     assert.equal(mediaRes.userDetails404.statusCode, 404);
     assert.equal(mediaRes.groupExists.exists, false);
     assert.equal(mediaRes.groupExpiredJwt.statusCode, 401);
-    assert.equal(mediaRes.mediaUnauthorizedAuthRpc.code, 16);
+    assert.equal(mediaRes.mediaUnauthorizedAuthRpc.code, 7);
 
     const locRes = await runInContainer("location-service", `
         import fs from "node:fs";
@@ -309,7 +312,7 @@ test("gRPC Auth -> Location: TLS, service auth acceptance, UUID/scope validation
     assert.equal(res.invalidUuid.code, "INVALID_USER_ID");
     assert.equal(res.validAuthScopeCheck.code, 3);
     assert.match(res.validAuthScopeCheck.details, /ALL_SESSIONS/i);
-    assert.equal(res.unauthorizedRpc.code, 16);
+    assert.equal(res.unauthorizedRpc.code, 7);
     assert.equal(res.wrongKey.code, 16);
 });
 
@@ -321,54 +324,120 @@ test(
             : "BLOCKED: Positive Location/Media JWT checks require CIRCLEUP_LOCATION_MEDIA_ISOLATED=true"
     },
     async () => {
-        assert.ok(process.env.INTEGRATION_TEST_JWT && process.env.INTEGRATION_TEST_GROUP_ID && process.env.INTEGRATION_TEST_USER_ID,
-            "Provide INTEGRATION_TEST_JWT, INTEGRATION_TEST_USER_ID, and INTEGRATION_TEST_GROUP_ID when running isolated gRPC JWT checks");
+        const [authEnv, groupEnv, locEnv, mediaEnv, msgEnv] = await Promise.all([
+            runInContainer("auth-user-service", `console.log("__RESULT__:" + JSON.stringify({ url: process.env.SUPABASE_URL }));`),
+            runInContainer("group-service", `console.log("__RESULT__:" + JSON.stringify({ url: process.env.SUPABASE_URL, authUrl: process.env.AUTH_SUPABASE_URL }));`),
+            runInContainer("location-service", `console.log("__RESULT__:" + JSON.stringify({ url: process.env.SUPABASE_URL }));`),
+            runInContainer("media-service", `console.log("__RESULT__:" + JSON.stringify({ url: process.env.SUPABASE_URL, authUrl: process.env.AUTH_SUPABASE_URL }));`),
+            runInContainer("messaging-service", `console.log("__RESULT__:" + JSON.stringify({ authUrl: process.env.AUTH_SUPABASE_URL }));`)
+        ]);
+        assert.equal(authEnv.url, "http://supabase_kong_circleup:8000");
+        assert.equal(groupEnv.url, "http://supabase_kong_circleup:8000");
+        assert.equal(groupEnv.authUrl, "http://supabase_kong_circleup:8000");
+        assert.equal(locEnv.url, "http://supabase_kong_circleup:8000");
+        assert.equal(mediaEnv.url, "http://supabase_kong_circleup:8000");
+        assert.equal(mediaEnv.authUrl, "http://supabase_kong_circleup:8000");
+        assert.equal(msgEnv.authUrl, "http://supabase_kong_circleup:8000");
 
-        const grpRes = await runInContainer("auth-user-service", `
-            import { checkGroupExists, checkMembership, checkGroupPermission, getStorageLimit, closeGroupClient } from "/app/src/grpc/client/group.client.js";
-            const gid = ${JSON.stringify(process.env.INTEGRATION_TEST_GROUP_ID)};
-            const uid = ${JSON.stringify(process.env.INTEGRATION_TEST_USER_ID)};
-            const jwt = ${JSON.stringify(process.env.INTEGRATION_TEST_JWT)};
-            const out = {};
-            try {
-                out.exists = await checkGroupExists(gid, { requestId: "int-iso-grp-exists" });
-                out.member = await checkMembership(gid, uid, jwt, { requestId: "int-iso-grp-member" });
-                out.perm = await checkGroupPermission(gid, uid, "MEDIA_UPLOAD", jwt, { requestId: "int-iso-grp-perm" });
-                out.storage = await getStorageLimit(gid, uid, jwt, { requestId: "int-iso-grp-storage" });
-            } finally {
-                closeGroupClient();
+        let gid = process.env.INTEGRATION_TEST_GROUP_ID;
+        let uid = process.env.INTEGRATION_TEST_USER_ID;
+        let jwt = process.env.INTEGRATION_TEST_JWT;
+        let cleanupToken = null;
+        let cleanupGroupId = null;
+
+        try {
+            if (!jwt || !uid || !gid) {
+                const suffix = `${Date.now()}-${crypto.randomBytes(4).toString("hex")}`;
+                const password = `GrpRpc!${crypto.randomBytes(12).toString("hex")}9x`;
+                const email = `circleup-grpc-iso-${suffix}@example.com`;
+                const reg = await httpRequest(`${ENDPOINTS.auth}/api/auth/register`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: { email, password }
+                });
+                assert.equal(reg.status, 201, `Disposable registration failed: ${reg.text}`);
+                const login = await httpRequest(`${ENDPOINTS.auth}/api/auth/login`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: { email, password }
+                });
+                assert.equal(login.status, 200, "Disposable login failed");
+                jwt = login.json?.data?.session?.access_token;
+                uid = login.json?.data?.user?.id;
+                cleanupToken = jwt;
+
+                const grp = await httpRequest(`${ENDPOINTS.group}/api/groups`, {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json",
+                        Authorization: `Bearer ${jwt}`
+                    },
+                    body: { name: `IsoGrpc-${suffix}`, description: "Disposable gRPC fixture" }
+                });
+                assert.equal(grp.status, 201, "Disposable group creation failed");
+                gid = grp.json?.data?.id;
+                cleanupGroupId = gid;
             }
-            console.log("__RESULT__:" + JSON.stringify(out));
-        `);
 
-        assert.equal(grpRes.exists.exists, true);
-        assert.equal(grpRes.member.is_member, true);
-        assert.equal(grpRes.perm.allowed, true);
+            const grpRes = await runInContainer("auth-user-service", `
+                import { checkGroupExists, checkMembership, checkGroupPermission, getStorageLimit, closeGroupClient } from "/app/src/grpc/client/group.client.js";
+                const gid = ${JSON.stringify(gid)};
+                const uid = ${JSON.stringify(uid)};
+                const jwt = ${JSON.stringify(jwt)};
+                const out = {};
+                try {
+                    out.exists = await checkGroupExists(gid, { requestId: "int-iso-grp-exists" });
+                    out.member = await checkMembership(gid, uid, jwt, { requestId: "int-iso-grp-member" });
+                    out.perm = await checkGroupPermission(gid, uid, "MEDIA_UPLOAD", jwt, { requestId: "int-iso-grp-perm" });
+                    out.storage = await getStorageLimit(gid, uid, jwt, { requestId: "int-iso-grp-storage" });
+                } finally {
+                    closeGroupClient();
+                }
+                console.log("__RESULT__:" + JSON.stringify(out));
+            `);
 
-        const msgRes = await runInContainer("messaging-service", `
-            import { checkUserStatus, getUserDetails, closeAuthClient } from "/app/src/grpc/auth.client.js";
-            import { checkGroupExists, checkMembership, closeGroupClient } from "/app/src/grpc/group.client.js";
-            const gid = ${JSON.stringify(process.env.INTEGRATION_TEST_GROUP_ID)};
-            const uid = ${JSON.stringify(process.env.INTEGRATION_TEST_USER_ID)};
-            const jwt = ${JSON.stringify(process.env.INTEGRATION_TEST_JWT)};
-            const out = {};
-            try {
-                out.status = await checkUserStatus(uid, { requestId: "int-iso-msg-auth-status" });
-                out.details = await getUserDetails(uid, { requestId: "int-iso-msg-auth-details" });
-                out.exists = await checkGroupExists(gid, { requestId: "int-iso-msg-grp-exists" });
-                out.member = await checkMembership(gid, uid, jwt, { requestId: "int-iso-msg-grp-member" });
-            } finally {
-                closeAuthClient();
-                closeGroupClient();
+            assert.equal(grpRes.exists.exists, true);
+            assert.equal(grpRes.member.is_member, true);
+            assert.equal(grpRes.perm.allowed, true);
+
+            const msgRes = await runInContainer("messaging-service", `
+                import { checkUserStatus, getUserDetails, closeAuthClient } from "/app/src/grpc/auth.client.js";
+                import { checkGroupExists, checkMembership, closeGroupClient } from "/app/src/grpc/group.client.js";
+                const gid = ${JSON.stringify(gid)};
+                const uid = ${JSON.stringify(uid)};
+                const jwt = ${JSON.stringify(jwt)};
+                const out = {};
+                try {
+                    out.status = await checkUserStatus(uid, { requestId: "int-iso-msg-auth-status" });
+                    out.details = await getUserDetails(uid, { requestId: "int-iso-msg-auth-details" });
+                    out.exists = await checkGroupExists(gid, { requestId: "int-iso-msg-grp-exists" });
+                    out.member = await checkMembership(gid, uid, jwt, { requestId: "int-iso-msg-grp-member" });
+                } finally {
+                    closeAuthClient();
+                    closeGroupClient();
+                }
+                console.log("__RESULT__:" + JSON.stringify(out));
+            `);
+
+            assert.equal(msgRes.status.exists, true);
+            assert.equal(msgRes.status.active, true);
+            assert.equal(msgRes.details.user_id, uid);
+            assert.equal(msgRes.exists.exists, true);
+            assert.equal(msgRes.member.is_member, true);
+        } finally {
+            if (cleanupToken && cleanupGroupId) {
+                await httpRequest(`${ENDPOINTS.group}/api/groups/${cleanupGroupId}`, {
+                    method: "DELETE",
+                    headers: { Authorization: `Bearer ${cleanupToken}` }
+                }).catch(() => {});
             }
-            console.log("__RESULT__:" + JSON.stringify(out));
-        `);
-
-        assert.equal(msgRes.status.exists, true);
-        assert.equal(msgRes.status.active, true);
-        assert.equal(msgRes.details.user_id, process.env.INTEGRATION_TEST_USER_ID);
-        assert.equal(msgRes.exists.exists, true);
-        assert.equal(msgRes.member.is_member, true);
+            if (cleanupToken) {
+                await httpRequest(`${ENDPOINTS.auth}/api/auth/account`, {
+                    method: "DELETE",
+                    headers: { Authorization: `Bearer ${cleanupToken}` }
+                }).catch(() => {});
+            }
+        }
     }
 );
 
@@ -442,8 +511,8 @@ test("gRPC Messaging -> Auth & Group: TLS, directional service keys, RPC allowli
     assert.equal(res.authStatus.exists, false);
     assert.equal(res.authStatus.active, false);
     assert.equal(res.authDetails404.statusCode, 404);
-    assert.equal(res.authDeniedProfile.code, 16);
-    assert.equal(res.authDeniedBatch.code, 16);
+    assert.equal(res.authDeniedProfile.code, 7);
+    assert.equal(res.authDeniedBatch.code, 7);
     assert.equal(res.groupExists.exists, false);
     assert.equal(res.groupExpiredJwt.statusCode, 401);
     assert.equal(res.groupDenied_CheckGroupPermission.code, 7);

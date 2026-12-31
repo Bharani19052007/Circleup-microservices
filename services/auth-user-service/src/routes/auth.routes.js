@@ -11,7 +11,9 @@ import {
     resetPasswordController,
     deleteAccountController,
     suspendAccountController,
-    reactivateAccountController
+    reactivateAccountController,
+    getOAuthConfigController,
+    completeOAuthController
 } from "../controllers/auth.controller.js";
 import authenticateUser from "../middleware/auth.middleware.js";
 import authorizeAccountAction from "../middleware/authorizeAccountAction.js";
@@ -45,6 +47,8 @@ export function createAuthRouter(deps = {}) {
         });
     });
 
+    router.get("/oauth/config", generalLimit, deps.getOAuthConfig ?? getOAuthConfigController);
+    router.post("/oauth/complete", sessionLimit, deps.completeOAuth ?? completeOAuthController);
     router.post("/register", authStrictLimit, register);
     router.post("/login", authStrictLimit, login);
     router.post("/forgot-password", authStrictLimit, forgotPasswordController);

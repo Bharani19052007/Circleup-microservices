@@ -105,6 +105,7 @@ message DeleteGroupLocationDataResponse {
 message StopMemberLocationRequest {
     string group_id = 1;
     string user_id = 2;
+    optional string membership_id = 3;
 }
 
 message StopMemberLocationResponse {

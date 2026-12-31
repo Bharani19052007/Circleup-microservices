@@ -1,0 +1,101 @@
+# Local Docker Desktop recovery. Use default Compose discovery from CircleUp-Team.
+# An explicit -f docker-compose.yml alone skips these mounts.
+services:
+  auth-user-service:
+    image: circleup-auth-service:phase1224-payclient
+    ports: !override ["127.0.0.1:5001:5001"]
+    environment:
+      OAUTH_REDIRECT_URL: "http://localhost:5173/auth/callback"
+      OAUTH_ALLOWED_REDIRECT_URLS: "http://localhost:5173/auth/callback,http://127.0.0.1:5173/auth/callback"
+      MESSAGING_SERVICE_HOST: messaging-service
+      MESSAGING_SERVICE_PORT: "50055"
+      MESSAGING_SERVICE_CA_PATH: /app/certs/circleup-ca.pem
+      MESSAGING_SERVICE_TLS_SERVER_NAME: ""
+      EXPENSE_SERVICE_HOST: expense-service
+      EXPENSE_SERVICE_PORT: "50056"
+      EXPENSE_SERVICE_CA_PATH: /app/certs/circleup-ca.pem
+      EXPENSE_SERVICE_TLS_SERVER_NAME: ""
+      PAYMENT_SERVICE_HOST: payment-service
+      PAYMENT_SERVICE_PORT: "50057"
+      PAYMENT_SERVICE_CA_PATH: /app/certs/circleup-ca.pem
+      PAYMENT_SERVICE_TLS_SERVER_NAME: ""
+      AUTH_LIFECYCLE_OUTBOX_ENABLED: "true"
+      AUTH_LIFECYCLE_GROUP_ENABLED: "true"
+      AUTH_LIFECYCLE_MESSAGING_ENABLED: "true"
+      AUTH_LIFECYCLE_EXPENSE_ENABLED: "true"
+      AUTH_LIFECYCLE_LOCATION_ENABLED: "false"
+      AUTH_LIFECYCLE_PAYMENT_ENABLED: "true"
+    volumes: !override
+      - type: bind
+        source: ${LOCALAPPDATA:?Windows profile required}/CircleUp/auth-integration-tls
+        target: /app/certs
+        read_only: true
+        bind:
+          create_host_path: false
+  media-service:
+    image: circleup-media-service:phase111-expense
+    ports: !override ["127.0.0.1:5004:5004"]
+    volumes: !override
+      - type: bind
+        source: ${LOCALAPPDATA:?Windows profile required}/CircleUp/media-integration-tls
+        target: /app/certs
+        read_only: true
+        bind:
+          create_host_path: false
+  messaging-service:
+    image: circleup-messaging-service:phase921-lifecycle
+    ports: !override ["127.0.0.1:5005:5005"]
+    env_file: !override
+      - ./services/messaging-service/.env
+      - ./.env.messaging-redis
+    environment:
+      NODE_EXTRA_CA_CERTS: /app/certs/supabase-root.pem
+      MESSAGING_REDIS_ENABLED: "true"
+      MESSAGING_REDIS_URL: "redis://messaging-redis:6379/0"
+      MESSAGING_REDIS_PREFIX: "cu:msg:"
+      MESSAGING_LIFECYCLE_GRPC_ENABLED: "true"
+      GRPC_HOST: "0.0.0.0"
+      GRPC_PORT: "50055"
+      GRPC_TLS_CERT_PATH: /app/msg-certs/messaging.crt
+      GRPC_TLS_KEY_PATH: /app/msg-certs/messaging.key
+    volumes: !override
+      - type: bind
+        source: ./services/messaging-service/.env.supabase-ca.pem
+        target: /app/certs/supabase-root.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${CIRCLEUP_CERT_DIR:?Group CA directory required}/circleup-ca.pem
+        target: /app/certs/circleup-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${LOCALAPPDATA:?Windows profile required}/CircleUp/messaging-integration-tls
+        target: /app/msg-certs
+        read_only: true
+        bind:
+          create_host_path: false
+  location-service:
+    ports: !override ["127.0.0.1:5000:5000"]
+  group-service:
+    image: circleup-group-service:phase122-payment
+    ports: !override ["127.0.0.1:3002:3002"]
+    env_file: !override
+      - ./services/group-service/.env
+      - ./.env.livekit-group
+    environment:
+      EXPENSE_GRPC_HOST: expense-service
+      EXPENSE_GRPC_PORT: "50056"
+      EXPENSE_GRPC_CA_PATH: /app/certs/circleup-ca.pem
+      EXPENSE_GRPC_TLS_SERVER_NAME: ""
+      PAYMENT_GRPC_HOST: payment-service
+      PAYMENT_GRPC_PORT: "50057"
+      PAYMENT_GRPC_CA_PATH: /app/certs/circleup-ca.pem
+      PAYMENT_GRPC_TLS_SERVER_NAME: ""
+      LIVEKIT_ENABLED: "true"
+      LIVEKIT_URL: "wss://localhost:17443"
+      LIVEKIT_INTERNAL_URL: "http://livekit:7880"
+      LIVEKIT_ALLOWED_GROUP_IDS: "b2bca04b-142d-4e59-a807-1a51cd5ba88b"
+      LIVEKIT_TOKEN_TTL_SECONDS: "60"

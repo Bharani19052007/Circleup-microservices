@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -35,40 +35,41 @@ const MESH_KEYS = {
 
 Object.assign(process.env, MESH_KEYS);
 
+const toUrl = (p) => pathToFileURL(p).href;
 const {
     createAuthGrpcServer,
     startGrpcServer: startAuthServer,
     stopGrpcServer: stopAuthServer
-} = await import(`${ROOT_DIR}/services/auth-user-service/src/grpc/grpc.server.js`);
-const { createAuthHandlers } = await import(`${ROOT_DIR}/services/auth-user-service/src/grpc/handlers/auth.handler.js`);
-const { withGroupServiceAuth, withMediaServiceAuth } = await import(`${ROOT_DIR}/services/auth-user-service/src/grpc/grpc.auth.js`);
-const authLocationClient = await import(`${ROOT_DIR}/services/auth-user-service/src/grpc/client/location.client.js`);
-const authGroupClient = await import(`${ROOT_DIR}/services/auth-user-service/src/grpc/client/group.client.js`);
+} = await import(toUrl(`${ROOT_DIR}/services/auth-user-service/src/grpc/grpc.server.js`));
+const { createAuthHandlers } = await import(toUrl(`${ROOT_DIR}/services/auth-user-service/src/grpc/handlers/auth.handler.js`));
+const { withGroupServiceAuth, withMediaServiceAuth } = await import(toUrl(`${ROOT_DIR}/services/auth-user-service/src/grpc/grpc.auth.js`));
+const authLocationClient = await import(toUrl(`${ROOT_DIR}/services/auth-user-service/src/grpc/client/location.client.js`));
+const authGroupClient = await import(toUrl(`${ROOT_DIR}/services/auth-user-service/src/grpc/client/group.client.js`));
 
 const {
     createGroupGrpcServer,
     startGrpcServer: startGroupServer,
     stopGrpcServer: stopGroupServer
-} = await import(`${ROOT_DIR}/services/group-service/src/grpc/grpc.server.js`);
-const { createAuthenticateCall } = await import(`${ROOT_DIR}/services/group-service/src/grpc/grpc.auth.js`);
-const groupAuthClient = await import(`${ROOT_DIR}/services/group-service/src/grpc/auth.client.js`);
-const groupMediaClient = await import(`${ROOT_DIR}/services/group-service/src/grpc/media.client.js`);
-const groupLocationClient = await import(`${ROOT_DIR}/services/group-service/src/grpc/location.client.js`);
+} = await import(toUrl(`${ROOT_DIR}/services/group-service/src/grpc/grpc.server.js`));
+const { createAuthenticateCall } = await import(toUrl(`${ROOT_DIR}/services/group-service/src/grpc/grpc.auth.js`));
+const groupAuthClient = await import(toUrl(`${ROOT_DIR}/services/group-service/src/grpc/auth.client.js`));
+const groupMediaClient = await import(toUrl(`${ROOT_DIR}/services/group-service/src/grpc/media.client.js`));
+const groupLocationClient = await import(toUrl(`${ROOT_DIR}/services/group-service/src/grpc/location.client.js`));
 
 const {
     createMediaGrpcServer,
     startMediaGrpcServer,
     stopMediaGrpcServer
-} = await import(`${ROOT_DIR}/services/media-service/src/grpc/mediaServer.js`);
-const mediaGroupClient = await import(`${ROOT_DIR}/services/media-service/src/grpc/groupClient.js`);
-const mediaAuthClient = await import(`${ROOT_DIR}/services/media-service/src/grpc/authClient.js`);
+} = await import(toUrl(`${ROOT_DIR}/services/media-service/src/grpc/mediaServer.js`));
+const mediaGroupClient = await import(toUrl(`${ROOT_DIR}/services/media-service/src/grpc/groupClient.js`));
+const mediaAuthClient = await import(toUrl(`${ROOT_DIR}/services/media-service/src/grpc/authClient.js`));
 
 const {
     createLocationGrpcServer,
     startLocationGrpcServer: startLocationServer,
     stopLocationGrpcServer
-} = await import(`${ROOT_DIR}/services/location-service/src/grpc/location.server.js`);
-const locationGroupClient = await import(`${ROOT_DIR}/services/location-service/src/grpc/group.client.js`);
+} = await import(toUrl(`${ROOT_DIR}/services/location-service/src/grpc/location.server.js`));
+const locationGroupClient = await import(toUrl(`${ROOT_DIR}/services/location-service/src/grpc/group.client.js`));
 
 const VALID_USER_ID = "11111111-1111-4111-8111-111111111111";
 const VALID_GROUP_ID = "22222222-2222-4222-8222-222222222222";

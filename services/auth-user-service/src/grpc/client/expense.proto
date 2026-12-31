@@ -1,0 +1,120 @@
+syntax = "proto3";
+
+package circleup.expense.v1;
+
+// ==========================================
+// EXPENSE SERVICE (Internal gRPC — Port 50056)
+// Note: Port 50055 is already used by messaging-service.
+// ==========================================
+
+service ExpenseService {
+    // Service-only (group-service -> expense-service, GROUP_TO_EXPENSE_GRPC_KEY).
+    rpc GetGroupExpenseSummary (GetGroupExpenseSummaryRequest)
+        returns (GetGroupExpenseSummaryResponse);
+
+    // Service-only (group-service or auth-user-service). Checks if a user has
+    // unsettled net balance in a group or globally before destructive actions.
+    rpc CheckUserHasUnsettledBalance (CheckUserHasUnsettledBalanceRequest)
+        returns (CheckUserHasUnsettledBalanceResponse);
+
+    // Service-only (auth-user-service -> expense-service, AUTH_TO_EXPENSE_GRPC_KEY).
+    // Preserves financial history; tracks monotonic account lifecycle version.
+    rpc NotifyAccountLifecycle (NotifyAccountLifecycleRequest)
+        returns (NotifyAccountLifecycleResponse);
+
+    // Service-only (payment-service -> expense-service, PAYMENT_TO_EXPENSE_GRPC_KEY).
+    // Idempotently confirms a verified payment settlement (or records a sandbox
+    // settlement strictly on allowlisted synthetic test groups).
+    rpc ConfirmVerifiedPaymentSettlement (ConfirmVerifiedPaymentSettlementRequest)
+        returns (ConfirmVerifiedPaymentSettlementResponse);
+
+    // Service-only (payment-service -> expense-service, PAYMENT_TO_EXPENSE_GRPC_KEY).
+    // Appends an immutable compensating refund entry without deleting confirmed settlements.
+    rpc RecordPaymentRefundCompensation (RecordPaymentRefundCompensationRequest)
+        returns (RecordPaymentRefundCompensationResponse);
+}
+
+message GetGroupExpenseSummaryRequest {
+    string group_id = 1;
+    string currency = 2;
+}
+
+message GetGroupExpenseSummaryResponse {
+    string group_id = 1;
+    string currency = 2;
+    int32 active_expense_count = 3;
+    int64 total_spent_minor = 4;
+    int64 confirmed_settlements_minor = 5;
+}
+
+message CheckUserHasUnsettledBalanceRequest {
+    string user_id = 1;
+    optional string group_id = 2;
+}
+
+message CheckUserHasUnsettledBalanceResponse {
+    bool has_unsettled = 1;
+    int32 unsettled_groups_count = 2;
+}
+
+enum AccountLifecycleStatus {
+    ACCOUNT_LIFECYCLE_STATUS_UNSPECIFIED = 0;
+    ACTIVE = 1;
+    SUSPENDED = 2;
+    DELETED = 3;
+}
+
+message NotifyAccountLifecycleRequest {
+    string event_id = 1;
+    string user_id = 2;
+    AccountLifecycleStatus status = 3;
+    uint64 account_version = 4;
+    string occurred_at = 5;
+}
+
+message NotifyAccountLifecycleResponse {
+    bool accepted = 1;
+    bool duplicate = 2;
+    bool stale = 3;
+}
+
+message ConfirmVerifiedPaymentSettlementRequest {
+    string payment_transaction_id = 1;
+    string group_id = 2;
+    optional string expense_settlement_id = 3;
+    string payer_user_id = 4;
+    string recipient_user_id = 5;
+    int64 amount_minor = 6;
+    string currency = 7;
+    string provider = 8;
+    string provider_transaction_id = 9;
+    bool sandbox_mode = 10;
+    string verification_source = 11;
+}
+
+message ConfirmVerifiedPaymentSettlementResponse {
+    bool accepted = 1;
+    bool duplicate = 2;
+    string settlement_id = 3;
+    string payment_source = 4;
+    bool sandbox_mode = 5;
+}
+
+message RecordPaymentRefundCompensationRequest {
+    string refund_id = 1;
+    string payment_transaction_id = 2;
+    string group_id = 3;
+    string expense_settlement_id = 4;
+    int64 amount_minor = 5;
+    string currency = 6;
+    string provider = 7;
+    string provider_refund_id = 8;
+    string reason = 9;
+    bool sandbox_mode = 10;
+}
+
+message RecordPaymentRefundCompensationResponse {
+    bool accepted = 1;
+    bool duplicate = 2;
+    string compensation_id = 3;
+}

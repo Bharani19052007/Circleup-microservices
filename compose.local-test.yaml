@@ -23,6 +23,22 @@ services:
       - circleup-network
       - supabase_network_circleup
 
+  location-service:
+    env_file:
+      - ./services/location-service/.env
+      - ./services/location-service/.env.local-test
+    networks:
+      - circleup-network
+      - supabase_network_circleup
+
+  media-service:
+    env_file:
+      - ./services/media-service/.env
+      - ./services/media-service/.env.local-test
+    networks:
+      - circleup-network
+      - supabase_network_circleup
+
 networks:
   supabase_network_circleup:
     external: true
