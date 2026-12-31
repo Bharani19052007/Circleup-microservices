@@ -8,8 +8,8 @@ This file establishes persistent operating rules, architecture boundaries, secur
 
 ## Workspace & Repository Layout
 
-- **Active worktree**: `CircleUp-Group-gRPC` (branch `feature/group-grpc-integration`, branched from `origin/develop` at `b7fe882`).
-- **Parent repo / other worktrees**: Do **not** modify `CircleUp-Team` or other worktrees from this workspace.
+- **Primary workspace**: `CircleUp-Team`. The active Git branch depends on the assigned task.
+- **Separate older worktree**: Do not modify `CircleUp-Group-gRPC` or other worktrees without explicit operator approval.
 - **Canonical shared protos**: `proto/auth.proto`, `proto/group.proto`, `proto/location.proto`, `proto/media.proto`.
   - Keep `services/auth-user-service/src/proto/auth.proto` aligned with `proto/auth.proto`.
   - Keep `services/media-service/src/proto/media.proto` aligned with `proto/media.proto`.
@@ -23,7 +23,7 @@ This file establishes persistent operating rules, architecture boundaries, secur
 
 ## Mandatory Restrictions
 
-1. Work strictly inside `CircleUp-Group-gRPC`. Never modify `CircleUp-Team`.
+1. Work strictly inside the authorized `CircleUp-Team` workspace. Never modify `CircleUp-Group-gRPC`.
 2. Preserve all modified and untracked files; never revert or overwrite existing work without explicit approval.
 3. Never stop, restart, or replace running common Docker containers (`circleup-team-*`, `circleup-backend`, `circleup-frontend`).
 4. Never modify shared Supabase databases or delete/mutate shared media, group, location, or auth data without approval.
