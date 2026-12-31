@@ -175,3 +175,13 @@ Readiness runs src/readiness.js every 30s with 8s timeout and three retries. It 
 | offline-auth-projection.sql | 8e3e649084e32f5343daced0567f78fbdb08a4efa9f8ced262030f9af4d459f1 |
 | payment.sql | b8b434e96ead813cb25f959d105b8886749f3f9235de8e65cd573abb1e1070d3 |
 | rollback.sql | 0ffaf197c8e7959bd12a8aad1771436994db7d3749cd878bf737fea7f12c9e90 |
+
+## Phase 13.2.1B - checkpoint and rehearsal boundary
+
+[Commit inventory and SQL SHA-256 values](NOTIFICATION_CHECKPOINT_1321B.md) cover the 92-path local checkpoint 925624cff93e4d205b2fc7d018cd50824db7f4be. The role matrix above remains the candidate. No database-owner confirmation was received for a new shared copy. No archive, restored-schema acceptance or live rollout is claimed.
+
+The proposed total is 19 containers. Keep the 12 existing identities, add one notification-service with in-process workers and six notification-{auth,group,messaging,location,expense,payment}-owner processes. Each server requires its own CA-verified leaf and private key with the exact service DNS SAN. Only localhost REST 5008 is published. Use 50058 on the internal service network and isolated per-container 50158 listeners on the owners bridge. Do not publish gRPC or add Redis.
+
+A separate instrumented replay of the local and owner suites passed 32 already-counted cases. On temporary PostgreSQL 17, 66 completed loopback TLS owner calls had nearest-rank p50 10.88 ms, p95 71.33 ms and max 98.41 ms. These include negative decisions and exclude RPC errors. Two synthetic SSE clients on separate processes both observed the update 266.62 ms after concurrent submission began. Fixture polling is 100 ms. Two worker ticks after making the failed job immediately due took 100.67 ms including mock sends. This excludes lease waiting and retry backoff. Point samples of pg_stat_activity showed five client backends during SSE and seven in the owner fixture at its final check, including the observers. These are single-run samples, not pool sizing, peak load or full-schema results.
+
+The next rehearsal must restore into a private PostgreSQL 17 environment with outbound access blocked and no external integrations. Compare all application catalog objects, ledgers, role grants, row counts and financial/lifecycle record fingerprints. Explicitly check Group 004-018, actual membership generations, managed Auth compatibility, default grants, verifier and projection ownership. Rehearse only against disposable data. Keep the live gate closed until every discrepancy is explained and approved.

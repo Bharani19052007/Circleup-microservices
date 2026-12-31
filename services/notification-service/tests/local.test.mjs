@@ -110,7 +110,13 @@ test('disposable postgres',{skip:!process.env.CU_TEST_PORT},async t=>{
         assert.deepEqual(await runMigrations(admin),[])
     })
     await t.test('Auth 007 preserves destinations and starts disabled',async()=>{
-        await admin.query('CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role; CREATE TABLE public.profiles(id uuid PRIMARY KEY,status text,suspended_at timestamptz)')
+        await admin.query(`DO $$ BEGIN
+          PERFORM pg_advisory_xact_lock(hashtextextended('circleup.test.roles',0));
+          IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon; END IF;
+          IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated; END IF;
+          IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role; END IF;
+          END $$;
+          CREATE TABLE public.profiles(id uuid PRIMARY KEY,status text,suspended_at timestamptz)`)
         const folder=new URL('../../auth-user-service/migrations/',import.meta.url)
         for(const file of readdirSync(folder).filter(n=>/^00[3567]_.*sql$/.test(n)).sort()){
             await admin.query(readFileSync(new URL(file,folder),'utf8'))

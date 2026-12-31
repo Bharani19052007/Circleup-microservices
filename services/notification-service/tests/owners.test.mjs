@@ -73,6 +73,7 @@ test('migrated producers and current recipient authority',{skip:!process.env.CU_
     t.after(()=>c.end())
     const sql=(s,p)=>c.query(s,p)
     await sql(`DO $$ BEGIN
+      PERFORM pg_advisory_xact_lock(hashtextextended('circleup.test.roles',0));
       IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon; END IF;
       IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='authenticated') THEN CREATE ROLE authenticated; END IF;
       IF NOT EXISTS(SELECT FROM pg_roles WHERE rolname='service_role') THEN CREATE ROLE service_role; END IF;
