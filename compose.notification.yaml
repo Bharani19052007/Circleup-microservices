@@ -24,6 +24,11 @@ services:
       GRPC_HOST: 0.0.0.0
       PORT: "5008"
       GRPC_PORT: "50058"
+      NOTIFICATION_GRPC_ENABLED: "true"
+      NOTIFICATION_LIFECYCLE_ENABLED: "false"
+      NOTIFICATION_EVENT_WORKER_ENABLED: "false"
+      NOTIFICATION_DELIVERY_WORKER_ENABLED: "false"
+      NOTIFICATION_OFFLINE_ENABLED: "false"
       AUTH_OWNER_HOST: notification-auth-owner
       GROUP_OWNER_HOST: notification-group-owner
       MESSAGING_OWNER_HOST: notification-messaging-owner
@@ -46,6 +51,8 @@ services:
         required: false
     environment:
       NOTIFICATION_SOURCE: auth-user-service
+      NOTIFICATION_OWNER_GRPC_ENABLED: "true"
+      NOTIFICATION_PRODUCER_ENABLED: "false"
       OWNER_BIND_HOST: 0.0.0.0
     volumes:
       - type: bind
@@ -62,6 +69,8 @@ services:
         required: false
     environment:
       NOTIFICATION_SOURCE: group-service
+      NOTIFICATION_OWNER_GRPC_ENABLED: "true"
+      NOTIFICATION_PRODUCER_ENABLED: "false"
       OWNER_BIND_HOST: 0.0.0.0
     volumes:
       - type: bind
@@ -78,6 +87,8 @@ services:
         required: false
     environment:
       NOTIFICATION_SOURCE: messaging-service
+      NOTIFICATION_OWNER_GRPC_ENABLED: "true"
+      NOTIFICATION_PRODUCER_ENABLED: "false"
       OWNER_BIND_HOST: 0.0.0.0
     volumes:
       - type: bind
@@ -94,6 +105,8 @@ services:
         required: false
     environment:
       NOTIFICATION_SOURCE: location-service
+      NOTIFICATION_OWNER_GRPC_ENABLED: "true"
+      NOTIFICATION_PRODUCER_ENABLED: "false"
       OWNER_BIND_HOST: 0.0.0.0
     volumes:
       - type: bind
@@ -110,6 +123,8 @@ services:
         required: false
     environment:
       NOTIFICATION_SOURCE: expense-service
+      NOTIFICATION_OWNER_GRPC_ENABLED: "true"
+      NOTIFICATION_PRODUCER_ENABLED: "false"
       OWNER_BIND_HOST: 0.0.0.0
     volumes:
       - type: bind
@@ -126,6 +141,8 @@ services:
         required: false
     environment:
       NOTIFICATION_SOURCE: payment-service
+      NOTIFICATION_OWNER_GRPC_ENABLED: "true"
+      NOTIFICATION_PRODUCER_ENABLED: "false"
       OWNER_BIND_HOST: 0.0.0.0
     volumes:
       - type: bind

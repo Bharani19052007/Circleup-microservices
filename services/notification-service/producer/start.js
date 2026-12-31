@@ -6,13 +6,14 @@ import {prefix,direction} from '../src/ownerContract.js'
 import {schemas} from './ownership.js'
 import {serveOwner} from './owner.js'
 import {relay} from './relay.js'
+import {activation} from './activation.js'
 const env=process.env
 const source=env.NOTIFICATION_SOURCE
-if(env.NOTIFICATION_PRODUCER_ENABLED==='true'){
+const {listen,producer}=activation(env)
+if(listen){
     if(!Object.hasOwn(schemas,source))throw Error('Invalid owner')
     const decisionKey=readFileSync(env.OWNER_DECISION_KEY_FILE)
     if(decisionKey.length!==32)throw Error('Expected a dedicated 32-byte owner decision key')
-    const caPath=env.NOTIFICATION_GRPC_CA_PATH
     if(!env.OWNER_DATABASE_URL||new URL(env.OWNER_DATABASE_URL).search)throw Error('Expected dedicated owner URL without overrides')
     const pool=new pg.Pool({connectionString:env.OWNER_DATABASE_URL,ssl:{rejectUnauthorized:true,
         ca:readFileSync(env.OWNER_DB_CA_PATH)},statement_timeout:5000,connectionTimeoutMillis:3000})
@@ -31,12 +32,15 @@ if(env.NOTIFICATION_PRODUCER_ENABLED==='true'){
     }
     const auth=source==='group-service'?createClient(env.SUPABASE_URL,env.SUPABASE_PUBLISHABLE_KEY,
         {auth:{persistSession:false,autoRefreshToken:false}}):null
-    const sender=relay({source,transaction,caPath,key:direction(env,prefix(source)+'_TO_NOTIFICATION_GRPC_KEY')})
     await serveOwner(env,{source,transaction,verify:async token=>(await auth.auth.getUser(token)).data.user})
-    async function poll(){
-        let busy=false
-        try{busy=await sender.drain()}catch{console.warn('Notification relay unavailable')}
-        setTimeout(poll,busy?10:1000)
+    if(producer){
+        const sender=relay({source,transaction,caPath:env.NOTIFICATION_GRPC_CA_PATH,
+            key:direction(env,prefix(source)+'_TO_NOTIFICATION_GRPC_KEY')})
+        async function poll(){
+            let busy=false
+            try{busy=await sender.drain()}catch{console.warn('Notification relay unavailable')}
+            setTimeout(poll,busy?10:1000)
+        }
+        poll()
     }
-    poll()
 }

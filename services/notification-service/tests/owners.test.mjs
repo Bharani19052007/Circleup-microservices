@@ -122,6 +122,51 @@ test('migrated producers and current recipient authority',{skip:!process.env.CU_
         await sql('INSERT INTO '+schema+'.notification_decision_verifier(digest) VALUES(sha256($1))',[capabilities[source]])
         assert.equal((await sql('SELECT 1 FROM '+schema+'.notification_destinations')).rowCount,0)
     }
+    await t.test('owner verifier registration replay, conflict, authorization and rotation',async()=>{
+        for(const [source,schema] of Object.entries(schemas)){
+            const original=capabilities[source],next=randomBytes(32),wrong=randomBytes(32),rolled=randomBytes(32)
+            const table=schema+'.notification_decision_verifier'
+            const ready=async key=>(await sql('SELECT '+schema+'.notification_decision_ready($1) ok',[key])).rows[0].ok
+            const register=key=>sql(`INSERT INTO ${table}(singleton,digest) VALUES(true,sha256($1))
+                ON CONFLICT(singleton) DO UPDATE SET digest=EXCLUDED.digest
+                WHERE ${table}.digest=EXCLUDED.digest RETURNING singleton`,[key])
+            const rotate=(expected,key)=>sql(`UPDATE ${table} SET digest=sha256($2)
+                WHERE singleton AND digest=sha256($1) RETURNING singleton`,[expected,key])
+            const remove=expected=>sql(`DELETE FROM ${table} WHERE singleton AND digest=sha256($1)
+                RETURNING singleton`,[expected])
+            assert.equal((await remove(original)).rowCount,1)
+            assert.equal((await register(original)).rowCount,1)
+            assert.equal((await register(original)).rowCount,1)
+            assert.equal((await register(wrong)).rowCount,0)
+            assert.equal(await ready(original),true)
+            assert.equal((await ready(wrong)),false)
+            assert.equal((await rotate(wrong,next)).rowCount,0)
+            assert.equal((await remove(wrong)).rowCount,0)
+
+            const relay='notification_relay_'+schema
+            const other=Object.values(schemas).find(name=>name!==schema)
+            await sql('SET ROLE '+relay)
+            try{
+                await assert.rejects(sql(`INSERT INTO ${table}(singleton,digest) VALUES(true,sha256($1))`,[next]),{code:'42501'})
+                await assert.rejects(sql(`INSERT INTO ${other}.notification_decision_verifier(singleton,digest)
+                    VALUES(true,sha256($1))`,[next]),{code:'42501'})
+                await assert.rejects(sql(`DELETE FROM ${table} WHERE singleton`),{code:'42501'})
+            }finally{await sql('RESET ROLE')}
+
+            await sql('BEGIN')
+            assert.equal((await rotate(original,rolled)).rowCount,1)
+            await sql('ROLLBACK')
+            assert.equal(await ready(original),true)
+            assert.equal(await ready(rolled),false)
+            assert.equal((await rotate(original,next)).rowCount,1)
+            assert.equal(await ready(original),false)
+            assert.equal(await ready(next),true)
+            assert.equal((await remove(original)).rowCount,0)
+            assert.equal((await remove(next)).rowCount,1)
+            assert.equal(await ready(next),false)
+            assert.equal((await register(original)).rowCount,1)
+        }
+    })
     await migrateProducer(c,'auth-user-service',{contacts:true})
     await sql(`CREATE TRIGGER notify_security AFTER UPDATE OF encrypted_password,last_sign_in_at ON auth.users
         FOR EACH ROW EXECUTE FUNCTION public.capture_auth_notification();
